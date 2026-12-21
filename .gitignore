@@ -1,0 +1,26 @@
+# Local data stores and outputs (top-level only; tests/data and src/seasonal/data are tracked)
+/data/
+
+# Secrets
+.env
+
+# Environments and caches
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+.ipynb_checkpoints/
+
+# Data formats
+*.zarr
+*.nc
+*.grib
+*.tif
+
+# Frontend
+node_modules/
+.next/
+
+# The committed sample dataset is the one exception
+!tests/data/**

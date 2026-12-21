@@ -1,0 +1,590 @@
+# Belg seasonal rainfall forecast for Ethiopia: methodology
+
+As of 2026-12-21. This file is the specification for the system. Follow it when implementing; items under "Open decisions" are not fixed yet and must be confirmed before they are hard-coded.
+
+## Objective and scope
+
+The forecast is a gridded map of Belg (February to May) rainfall over the whole of Ethiopia, not a single index time series. Ethiopia is modelled as one domain, for the whole season and for its two sub-seasons, which gives three forecast targets.
+
+- **Output:** rainfall anomaly maps and tercile probability maps (below, near and above normal) on a 0.25 degree grid aligned with CHIRPS.
+- **Approach:** an EOF-based statistical model first, then calibrated C3S dynamical forecasts, then a hybrid of the two.
+- **Principle:** simple models first. The observed record holds about 45 seasons, so complex models overfit easily. Every later model has to beat the EOF baseline in cross-validation to be kept.
+- **Users:** climate experts and extension workers. The map page carries the full probability and skill maps; the landing page and the summaries say the same in plain language.
+
+## Scope beyond Belg and Ethiopia
+
+Belg over Ethiopia is the first season and the first country, not the limit of the system. Kiremt, the June to September season, and other East African countries such as Kenya are planned.
+
+| Country | Season | Months | Status |
+| --- | --- | --- | --- |
+| Ethiopia | Belg | February to May | First, being built |
+| Ethiopia | Kiremt | June to September | Planned next; the main rainy season |
+| Ethiopia | Bega | October to January | Planned; the second rainy season of the south and southeast, dry elsewhere |
+| Kenya | Long rains | March to May | Planned |
+| Kenya | Short rains | October to December | Planned |
+
+- **A season is a configuration entry:** its months, sub-seasons, start months and predictor pool.
+- **A country is a configuration entry:** its bounds, grid and mask.
+- **Nothing is named after Belg or Ethiopia.** Code, file paths, API routes and stored outputs carry the season and the country as parameters.
+- **The site is general.** Its name is not tied to one season or one country, and the reader chooses a country and a season.
+- **Each addition is validated on its own.** A new season or country gets its own predictor selection and its own skill assessment; the Belg predictors are not reused for Kiremt.
+
+## Domain and season split
+
+Ethiopia is one model domain on a 0.25 degree grid aligned with CHIRPS. No regional boundaries are drawn.
+
+Two rainfall regimes sit inside the domain, and different systems drive them. The model is given the predictors of both and keeps enough EOF patterns for the data to separate them.
+
+| Rainfall regime | Areas | Main rainfall control |
+| --- | --- | --- |
+| South and southeast | Borena, Somali region | Moves with the East African long rains; driven by the tropical Indo-Pacific and the Walker circulation |
+| Northeast | Wollo, North Shewa, southern Tigray | Driven by mid-latitude systems: the subtropical jet, troughs and the Red Sea trough |
+
+The regimes are used for reading the results and for reporting skill, not for fitting separate models. A grid cell is masked and shown as outside the Belg season when its mean CHIRPS rainfall is below 50 millimetres for the whole season, or below 25 millimetres for a sub-season. It is also masked when its lower tercile boundary is zero, because terciles have no meaning where one year in three is dry. The mask should fall mainly on the northwest and the western lowlands; if it cuts into the south or the northeast, the threshold is too high. The values are read from configuration.
+
+Three targets are forecast. The whole season, February to May, is the headline: it is what other centres issue, so it is the one that can be compared with ICPAC and the Ethiopian Meteorological Institute. The two sub-seasons, February to March and April to May, give the timing, because the predictors change within the season. The three are fitted separately. Tercile categories do not add up, so the whole-season forecast is never derived from the two sub-season categories, and the three may not agree exactly.
+
+| Target | Period | Use |
+| --- | --- | --- |
+| 1 | Whole season, February to May | Headline; comparable with other centres |
+| 2 | February to March | Timing: the early part of the season |
+| 3 | April to May | Timing: the main part of the season |
+
+## Data
+
+CHIRPS is the observed rainfall and the C3S seasonal systems are the dynamical models. Observed predictors come from NOAA sea surface temperature and ERA5; forecast predictors come from the ECMWF hindcasts.
+
+| Role | Dataset | Variables | Period used |
+| --- | --- | --- | --- |
+| Observed rainfall (predictand) | CHIRPS | Monthly rainfall, summed to whole-season and sub-season totals | 1981 to 2026 |
+| Dynamical forecasts | C3S multi-system seasonal forecasts, Climate Data Store | Rainfall and SST, all ensemble members | Hindcast 1993 to 2016 |
+| Observed SST predictors | NOAA ERSST or OISST | Monthly SST fields and indices | 1981 to 2026 |
+| Forecast SST predictors | ECMWF seasonal system, through C3S | Forecast SST for the target sub-season | Hindcast 1993 to 2016 |
+| Atmospheric predictors | ERA5 | 850 hPa zonal wind, upper-level wind for the jet, sea level pressure | 1981 to 2026 |
+| Independent validation | ENACTS, Ethiopian Meteorological Institute | Gridded station-blended rainfall | As available |
+
+All fields are brought to one analysis grid of 0.25 degrees aligned with CHIRPS: CHIRPS is averaged up to it and the C3S fields are interpolated down to it.
+
+Two training periods follow from these records.
+
+- **Statistical model:** 1981 to 2026, the full CHIRPS record, about 46 seasons.
+- **Dynamical calibration:** 1993 to 2016, the common C3S hindcast period, 24 seasons. This is short, so the calibration is kept simple.
+
+Two data cautions apply.
+
+- CHIRPS blends few Ethiopian stations in recent years and can be biased over the highlands. ENACTS is the check on this.
+- A model trained on observed SST is never fed forecast SST. The ECMWF SST predictors are trained on the hindcast itself, so the model bias is learned rather than passed through.
+
+## Predictors
+
+All predictors go into one pool for the whole domain. Those of the western Pacific and the Walker circulation mainly inform the south and southeast; ENSO and the mid-latitude circulation mainly inform the northeast.
+
+| Type | Predictor | Mainly informs | Role | Source |
+| --- | --- | --- | --- | --- |
+| Ocean | Western Pacific SST gradient (west minus central Pacific) | South and southeast | Main predictor there, strongest for drought | ERSST or OISST |
+| Ocean | Western Indian Ocean SST | South and southeast | Moderate signal | ERSST or OISST |
+| Ocean | Niño 3.4 | Northeast; weak in the south | Strongest in February to March | ERSST or OISST |
+| Ocean | Indian Ocean Dipole | South and southeast | Weak in this season; low priority | ERSST or OISST |
+| Ocean | Mediterranean SST | Northeast | Linked to mid-latitude systems | ERSST or OISST |
+| Atmosphere | 850 hPa zonal wind over the equatorial Indian Ocean | South and southeast | Strength of the Walker circulation | ERA5 |
+| Atmosphere | Position of the subtropical westerly jet | Northeast | Steers mid-latitude troughs | ERA5 |
+| Atmosphere | Red Sea trough | Northeast | Brings moisture into the northeast | ERA5 |
+| Atmosphere | Strength of the Arabian High | Northeast | Sets the direction of moisture flow | ERA5 |
+
+The Madden-Julian Oscillation matters a great deal within the Belg season, mostly in the south. It is not predictable at seasonal lead, so it is used for sub-seasonal updates and not as a predictor in the seasonal model.
+
+## Modelling approach
+
+The models are built in four stages, and each stage is kept only if it beats the one before in cross-validation.
+
+### Stage 1: EOF statistical baseline
+
+The rainfall field is reduced to a few spatial patterns, the patterns are predicted, and the map is rebuilt. This keeps the forecast spatially coherent.
+
+1. Compute whole-season and sub-season rainfall totals from CHIRPS and standardise the anomalies at each grid cell. Mask cells with negligible Belg rainfall.
+2. Run an EOF analysis of the rainfall field over the whole domain, separately for each of the three targets.
+3. Keep the four to six leading principal components, enough to hold the patterns of both rainfall regimes. The number is chosen inside the cross-validation loop.
+4. Predict each principal component from the predictors of the month before each forecast issue, using ridge or lasso regression. Lasso drops the predictors that do not help a given component, so each pattern keeps the predictors of its own regime.
+5. Rebuild the rainfall anomaly map from the predicted components and the EOF patterns, then convert back to millimetres.
+6. Derive tercile probabilities from the cross-validated error spread at each grid cell.
+
+Canonical correlation analysis between the SST field and the rainfall field is run alongside as a second spatial benchmark.
+
+### Stage 2: Calibrated C3S forecasts
+
+- Test each C3S system against CHIRPS over 1993 to 2016, per target and start month, with skill maps and area averages for the two rainfall regimes. Drop the systems with no skill; do not use all of them by default.
+- Bias-correct and calibrate the retained systems against CHIRPS, as set out under Bias correction and probability calibration.
+- Add ECMWF forecast SST as a second predictor set, trained on the hindcast. It captures change within the season, such as a decaying El Niño, that lagged observed SST misses.
+
+### Stage 3: Hybrid
+
+The statistical map and the calibrated dynamical map are combined. Weights come from cross-validated skill over the common 1993 to 2016 period; equal weights are used where the skill difference is small.
+
+### Stage 4: Machine-learning comparison (optional)
+
+- A U-Net is trained on the C3S hindcast ensemble members, not on observations alone. Several systems, many members and 24 years give thousands of samples; 46 observed seasons do not.
+- The network learns to correct the dynamical forecast field towards the CHIRPS map.
+- Random forest or XGBoost can be tested on the principal components.
+- None of these is adopted unless it beats the hybrid.
+
+## Bias correction and probability calibration
+
+Probability calibration is where the gain is; bias correction only fixes the rainfall amounts. Both are fitted on the 1993 to 2016 hindcast against CHIRPS.
+
+| Step | What it corrects | Effect |
+| --- | --- | --- |
+| Bias correction | Mean and spread of model rainfall relative to CHIRPS, for example too much rain over the highlands | Amounts in millimetres become comparable with CHIRPS. Skill does not improve, and tercile forecasts taken from the model's own climatology barely change |
+| Probability calibration | Overconfidence of the raw ensemble, whose spread is smaller than its real error | Reliable probabilities. The ranked probability skill score rises from negative towards zero or above, and the forecast returns to climatology where the model has no skill |
+
+The calibration is done as follows.
+
+1. Apply a square-root transform to rainfall before fitting. Rainfall is not normally distributed, least of all in dry areas.
+2. **Ensemble regression, the default:** regress CHIRPS rainfall on the ensemble mean. The slope shrinks towards zero where the model has no skill, which pulls the forecast back to climatology.
+3. Take the forecast distribution from the regression: its centre from the fitted value and its width from the residual error. Compare it with the CHIRPS tercile boundaries to get the three probabilities.
+4. **Extended logistic regression, for dry areas such as the southeast:** predict the probability of rainfall falling below a threshold directly from the ensemble mean. The threshold is itself a predictor, so one model serves every threshold and the probabilities stay consistent. No normal distribution is assumed.
+5. Pool neighbouring grid cells, or zones with the same climate, into one regression. A single grid cell has only 24 points, which is too few for a stable fit.
+6. With several systems, calibrate each one separately and average the probabilities with equal weights. Estimated weights are unreliable on a record this short.
+
+- The fit is separate for each start month and target, and sits inside the cross-validation loop.
+- Calibration improves the reliability diagram and the ranked probability skill score but leaves the ROC area almost unchanged. A weak ROC area means the model itself lacks skill there.
+
+## Monthly forecast updates
+
+The forecast is issued five times a season, with start months from January to May, and each issue replaces the one before.
+
+| Start month | Observed part, from CHIRPS | Forecast part |
+| --- | --- | --- |
+| January | None | February to May |
+| February | None | February to May |
+| March | February | March to May |
+| April | February to March | April to May |
+| May | February to April | May |
+
+- Each start month is treated as its own model. It has its own hindcast, and bias and skill change with lead time, so bias correction and calibration are fitted per start month.
+- The statistical model is refitted for each issue with the predictors of the month before.
+- For the whole-season target, the observed CHIRPS rainfall of the months already past is added to the forecast distribution of the months remaining, and the total is judged against the whole-season tercile boundaries. A sub-season that is complete is shown as observed.
+- C3S releases ECMWF data on the 6th of the month at 12 UTC and the other systems on the 10th at 12 UTC ([C3S release schedule](https://cds.climate.copernicus.eu/datasets/seasonal-monthly-single-levels)). The pipeline runs on the 11th.
+- Where final CHIRPS for the latest month is not yet published, the preliminary product is used and replaced at the next run.
+
+## Decision-support features
+
+Three features go beyond the standard tercile maps: a threshold chosen by the reader, analogue years, and a public scorecard. All three are built from what the pipeline already produces.
+
+### Threshold chosen by the reader
+
+The reader picks a rainfall threshold, and the site gives the chance that the season total falls below it or above it. This answers the question a decision is made on, which a tercile category does not.
+
+- **Presets:** a dry season of the kind seen once in five years and once in ten years, and a wet season of the kind seen once in five years. These are the 20th, 10th and 80th percentiles of the CHIRPS record at each grid cell.
+- **Custom:** any amount in millimetres, for a point or an area.
+- **Source:** the calibrated forecast distribution. Ensemble regression gives its centre and width at every grid cell, so the chance for any threshold is read from it; extended logistic regression gives it directly.
+- **Storage and serving:** the pipeline stores the two distribution parameters per grid cell. Preset maps are pre-rendered as tiles. A custom threshold is answered by the API for a point or an area, which is arithmetic on stored parameters, not model computation.
+- **Verification:** the preset probabilities are scored in cross-validation with the Brier skill score and a reliability diagram, and are masked where there is no skill.
+- **Limit:** thresholds rarer than once in ten years are not offered. The record is too short to calibrate them.
+- **Use:** the probability can serve as a trigger for anticipatory action. The site shows the probability; the trigger level is the user's decision.
+- **Triggers from configuration:** the presets and any trigger level are read from configuration. No organisation's trigger is built in; a partner's trigger is added under its name when it is agreed.
+
+### Analogue years
+
+Each issue lists the past years whose ocean and atmosphere looked most like this year, and shows what the Belg rains did in those years. A reader who does not think in probabilities often remembers a year.
+
+- **Similarity:** the distance between this year's standardised predictor values and those of each past year, with each predictor weighted by its weight in the fitted model, so the analogues agree with what drives the forecast.
+- **Trend removed:** the long-term warming trend is taken out of the SST predictors first. Otherwise the method would always pick recent years.
+- **Direction of ENSO:** whether ENSO is strengthening or weakening is part of the comparison, because two years with the same Niño 3.4 value can give different seasons.
+- **Shown:** the five closest years are computed and the three closest are shown, with the observed CHIRPS map of each and how they ended: dry, normal or wet.
+- **Framing:** analogues illustrate the forecast and do not replace it. Where they disagree with the forecast or with each other, the page says so plainly; disagreement is a sign that the forecast is uncertain.
+- **Check:** a forecast built from the analogue years alone is scored in cross-validation, with the target year left out. If it has no skill, the feature is labelled as illustration only.
+
+### Public scorecard
+
+After each season ends, every forecast that was issued is compared with what was observed, and the result is published, misses included.
+
+- **Archive:** each forecast is stored unchanged at the moment it is issued, with its issue date and model version. It is never recomputed, and the scorecard reads only this archive.
+- **When:** a scheduled run after the season, once final CHIRPS for the last month is available.
+- **Shown per issue and target:** the forecast map beside the observed category map, and the share of the area where the most likely category occurred.
+- **Running record:** the ranked probability skill score and the reliability of the issued forecasts, accumulated over the seasons, kept separate from the hindcast skill.
+- **Plain summary:** one sentence per season, such as how often the outcome called most likely was the one that occurred.
+
+## Validation
+
+Every step that looks at the data sits inside the cross-validation loop. Skill is inflated if predictor selection is done once on the full record.
+
+- **Design:** leave-one-year-out cross-validation. For each held-out year the standardisation, the EOF analysis, the predictor selection and the regularisation strength are recomputed from the remaining years.
+- **Benchmarks:** climatology first, then the EOF baseline for every later stage.
+- **Reporting:** skill maps for the three targets, with area averages for the whole country and for each rainfall regime.
+- **Independent check:** repeat the scores against ENACTS where it is available.
+
+| Forecast type | Metric | What it shows |
+| --- | --- | --- |
+| Deterministic | Anomaly correlation at each grid cell | Whether year-to-year variation is captured |
+| Deterministic | Root mean square error skill score against climatology | Size of the error relative to no forecast |
+| Probabilistic | Ranked probability skill score | Overall quality of the tercile probabilities |
+| Probabilistic | ROC area for below and above normal | Ability to separate dry and wet seasons |
+| Probabilistic | Reliability diagram | Whether forecast probabilities match observed frequencies |
+
+## Workflow
+
+The statistical baseline is finished and scored before any dynamical data is brought in.
+
+1. Define the domain and the dry-cell mask on the 0.25 degree grid, and build the CHIRPS whole-season, February to March and April to May rainfall fields for 1981 to 2026.
+2. Build the predictor indices and fields from NOAA SST and ERA5 for the same years.
+3. Fit and cross-validate the EOF baseline for the three targets. Record the skill maps.
+4. Download the C3S hindcasts for 1993 to 2016. Screen each system and calibrate the ones retained.
+5. Add the ECMWF forecast SST predictor set, trained on the hindcast.
+6. Build the hybrid and compare it with the baseline and with each calibrated system.
+7. Optionally train the U-Net on the hindcast members and compare it with the hybrid.
+8. Produce the forecast maps for the coming Belg season, with the skill maps beside them.
+
+## System architecture and deployment
+
+All heavy computation runs in a scheduled monthly pipeline, and the API only serves results that are already computed. The forecast changes once a month, so nothing is calculated on request.
+
+| Component | Platform | Responsibility |
+| --- | --- | --- |
+| Pipeline | GitHub Actions, scheduled monthly | Download new data, update the analysis stores, run the models, write the forecast and skill maps |
+| Storage | Cloudflare R2, S3-compatible object storage | Hold the analysis data as Zarr, the final maps as COG and the map tiles as PMTiles |
+| API | FastAPI on Render | Serve metadata and point queries from the stored outputs; no model computation |
+| Frontend | Vercel | Next.js app that displays the forecast and skill maps |
+
+The split exists because the Render instance has little memory and short request timeouts. Opening CHIRPS and C3S files with xarray and computing EOFs inside a request would exhaust both.
+
+1. The pipeline runs on the 11th of each month from January to May, after the C3S release, and appends the new month to the stores.
+2. It fits the models, produces the maps for the three targets and their skill maps, and writes them to R2.
+3. The frontend reads the map tiles straight from R2 and asks the API only for metadata and point values.
+4. The frontend pages are static and are rebuilt only when a new forecast is published.
+
+- The Climate Data Store key and the R2 credentials are kept as GitHub Actions secrets and Render environment variables, never in the repository.
+- U-Net training does not run in the pipeline. It is run offline and only its trained weights are used.
+
+## Packages, file formats and caching
+
+xarray stays as the core data library; speed comes from chunked reads, cloud-native formats and caching at three levels.
+
+| Layer | Tool | Use |
+| --- | --- | --- |
+| Data handling | xarray with dask | Lazy, chunked reads so memory does not fill |
+| C3S download | cdsapi | Retrieve hindcasts and forecasts from the Climate Data Store |
+| EOF analysis | xeofs | EOF and related decompositions, works with dask |
+| Regression | scikit-learn | Ridge, lasso and the cross-validation loop |
+| Verification | xskillscore | Correlation, ranked probability and ROC scores |
+| Map tiles | TiTiler | Optional: on-demand tiles for layers that are not pre-rendered |
+| API | FastAPI | Endpoints over the stored outputs |
+| Frontend data fetching | React Query | Client-side caching of API responses |
+
+Two file formats are used.
+
+- **Zarr** for the analysis stores: CHIRPS, the C3S hindcasts and the predictor fields are converted once from NetCDF and GRIB.
+- **COG** for the final forecast and skill maps, as the master raster that tiles and point values are taken from.
+
+Caching works at three levels.
+
+- **Pipeline:** the Zarr stores persist between runs and only the new month is appended. Nothing is downloaded twice.
+- **Delivery:** the Cloudflare CDN sits in front of R2 with a long cache lifetime. Output paths include the forecast issue month, so a new forecast is a new path.
+- **Frontend:** React Query keeps responses in the browser.
+
+### Performance packages and installation
+
+NumPy and xarray stay as the base; speed comes from the packages around them and from vectorised code. No GPU is needed, because the data is small.
+
+| Area | Package | Why it is faster |
+| --- | --- | --- |
+| Array reductions | bottleneck | Faster means and NaN-aware statistics; xarray uses it automatically once installed |
+| Grouped statistics | flox | Faster groupby, for example monthly climatologies |
+| Custom loops | numba | Compiles a loop that cannot be vectorised |
+| NetCDF reading | h5netcdf | Faster engine for `xarray.open_dataset` |
+| GRIB reading | cfgrib | Slow, so each GRIB file is read once and converted to Zarr |
+| Object storage | obstore, with s3fs | Fast reads and writes to R2 |
+| Tables | polars | Faster than pandas for tabular data |
+| Point queries | duckdb over Parquet | Optional: point values pre-extracted to Parquet, if reading them from the COG proves slow |
+| API responses | orjson | Faster JSON serialisation in FastAPI |
+| Environment and linting | uv, ruff | Fast installs and fast lint checks |
+
+The environment is created with uv, with Python 3.12.
+
+```
+pip install uv
+uv venv --python 3.12
+uv add xarray dask zarr netcdf4 h5netcdf numpy pandas bottleneck flox numba
+uv add cfgrib eccodes cdsapi
+uv add xeofs scikit-learn xskillscore
+uv add rioxarray rasterio obstore s3fs
+uv add polars duckdb pyarrow pyyaml python-dotenv
+uv add --dev pytest ruff
+uv sync
+```
+
+- The API installs separately and stays slim: fastapi, uvicorn, orjson, s3fs, and duckdb only if the Parquet point queries are used.
+- **Vectorised regression:** the ridge fit is not looped over grid cells with scikit-learn. Ridge has a closed-form solution, so it is solved for all grid cells at once in NumPy. scikit-learn is used for lasso and logistic regression on the principal components and the pooled zones.
+- **Regridding:** xarray `coarsen` and `interp` are enough for this grid. xESMF is a fallback only, and it needs a conda-forge install.
+- Versions are not pinned by hand. uv records the resolved versions in `uv.lock`, which is committed.
+
+## Frontend
+
+The frontend is a Next.js app on Vercel with static pages and a map that reads its tiles directly from R2. The map therefore never waits on the API.
+
+| Concern | Tool | Use |
+| --- | --- | --- |
+| Framework | Next.js, on React | Static pages, rebuilt when a new forecast is published |
+| Map | MapLibre GL | WebGL map rendering that stays smooth with several raster layers |
+| Map tiles | PMTiles on R2 | Raster tiles pre-rendered by the pipeline into one file per layer, read by MapLibre through range requests |
+| Data fetching | TanStack Query | Caches API responses in the browser |
+| Styling | Tailwind CSS | Layout and components |
+| Charts | Recharts or ECharts | Probability and time series charts |
+
+- The map component is lazy-loaded, so the page content appears first and the map follows.
+- The R2 bucket needs a CORS rule that allows the frontend origin, or the browser cannot read the tiles.
+- The Render instance can be slow to wake. Pages and map tiles do not depend on it; only point queries do.
+
+### Choosing country, season and language
+
+The reader chooses a country, then a season, then a language, from menus in the header. Each choice is kept in the page address, so a link opens the same view.
+
+1. **Country.** Ethiopia at launch; other East African countries appear as they are added.
+2. **Season.** The seasons available for that country. For Ethiopia: Belg at launch, then Kiremt and Bega. For Kenya: the long rains and the short rains.
+3. **Language.** The languages listed under Languages.
+
+- The country and season lists come from the configuration and the published forecasts, so a new country or season appears without a change to the frontend code.
+- A country or season with no published forecast is not offered.
+- The site opens on the season currently being forecast for the country the reader chose last.
+
+### Landing page
+
+The site opens on a landing page that states the current Belg outlook in one screen and leads into the map. It is a static page, and its content comes from the same forecast metadata as the map, so it updates itself with every monthly issue.
+
+| Section | Content |
+| --- | --- |
+| Hero | One headline that says what the site is, the issue month of the current forecast, a preview of the latest forecast map, and one button that opens the full map |
+| Latest outlook | One headline card for the whole season and two smaller cards for its parts: the share of the country where each category is most likely |
+| About the system | Two or three sentences: what is forecast, for which areas, and that it is updated every month from January to May |
+| What the maps show | A short list of the map features, each with one line of explanation |
+| Data sources | One line per source that says what is taken from it |
+| Method in brief | Three plain steps, with a link to the full methodology |
+| How reliable it is | A plain statement of where the forecast has skill and where it does not, with a link to the skill maps |
+| Footer | Link to the methodology, the issue date and the date of the next update |
+
+The explanatory sections are written for a reader who is not a climate scientist: short sentences, no jargon, and no more than about 60 words per section. Technical terms such as EOF, tercile or calibration are not used on the landing page; the full methodology is one link away.
+
+**What the maps show**
+
+- **Rainfall outlook:** whether the season is expected to be drier or wetter than usual, and by how much.
+- **Chances map:** the chance of a drier, a normal or a wetter season at each place.
+- **Reliability map:** how well the forecast has done in past years. Places where it cannot be trusted are greyed out.
+- **Season so far:** rain already observed this season, joined to the forecast for the months still to come.
+- **Your location:** tap any place to read its values.
+- **Choices:** switch between the whole season, its two parts, and the monthly updates.
+- **Your threshold:** the chance that the season brings less, or more, rain than an amount you choose.
+- **Similar past years:** the years that looked most like this one, and what the rains did then.
+- **Scorecard:** how past forecasts compared with what happened, misses included.
+
+**Data sources**
+
+| Source | What is used |
+| --- | --- |
+| CHIRPS | Observed rainfall since 1981 |
+| C3S, the Copernicus Climate Change Service | Seasonal forecasts of rainfall and ocean temperature from international climate models |
+| NOAA | Observed ocean surface temperatures |
+| ERA5 | Observed winds and air pressure |
+
+**Method in brief, draft text**
+
+1. We learn from the past. More than 40 years of rainfall records are compared with ocean temperatures and winds in the month before each forecast.
+2. We add forecasts from international climate models and correct them against the rainfall that was actually observed.
+3. We combine the two and give the result as the chance of a drier, normal or wetter season, and we show where the forecast should not be relied on.
+
+The look is modern and restrained.
+
+- Large, clear type, generous white space, and a neutral palette with one accent colour.
+- Light and dark themes.
+- Rainfall colours follow the climate convention, brown for dry through green for wet, in a palette that is safe for colour-blind readers.
+- Built for phones first. Many readers are on a phone and a slow connection, so the page stays light: no video, no large hero image, images sized and compressed.
+- Motion is limited to small transitions and is switched off when the reader's device asks for reduced motion.
+- Text contrast meets accessibility guidelines, and every map image has a text description.
+
+### Landing page design requirements
+
+These values are the default design. They are defined once as theme tokens in the Tailwind configuration and never typed into components.
+
+| Token | Light theme | Dark theme | Use |
+| --- | --- | --- | --- |
+| Background | `#FAFAF7` | `#0E1512` | Page background |
+| Surface | `#FFFFFF` | `#16201C` | Cards, header |
+| Text | `#14201B` | `#E8EFEA` | Headings and body |
+| Muted text | `#55635C` | `#9DB0A6` | Captions, secondary text |
+| Border | `#E2E6E0` | `#26332D` | Card and section lines |
+| Accent | `#0F766E` | `#2DD4BF` | Buttons, links, active states |
+| Wetter | `#0F766E` | `#2DD4BF` | "Wetter than usual" label |
+| Normal | `#6B7280` | `#9CA3AF` | "Near normal" label |
+| Drier | `#B45309` | `#F59E0B` | "Drier than usual" label |
+| No reliable forecast | `#C9CFCB` | `#3A4741` | Greyed-out areas |
+
+- **Map colours:** the rainfall outlook uses the ColorBrewer BrBG brown-to-green scale. Each chances map uses a single-colour scale from light to dark. Every map has a legend with units.
+- **Colour is never the only signal.** A category always carries its word, and an icon where space allows.
+
+| Element | Requirement |
+| --- | --- |
+| Typeface | Inter for Latin text and Noto Sans Ethiopic for Amharic and Tigrinya, self-hosted through the Next.js font loader |
+| Type sizes | Hero headline 32 px on phones and 52 px on desktop; section headings 24 to 32 px; body 16 to 18 px with line height 1.6 |
+| Numbers | Tabular figures for probabilities and dates |
+| Layout | Content width up to 1120 px, centred; one column on phones, up to four cards across on desktop |
+| Spacing | 8 px base unit; 56 px between sections on phones and 96 px on desktop |
+| Cards | 12 px corner radius, 1 px border, no heavy shadow |
+| Header | Site name, links to Outlook, Maps, Method and Data, theme switch, language switch; stays at the top while scrolling |
+| Buttons | One filled primary button per screen; secondary actions are text links |
+| Outlook card | Part of season, the categories in words with their colours, and a bar showing the share of the country in each |
+| Icons | One line-icon set throughout, Lucide |
+| Breakpoints | 640 px and 1024 px |
+
+| Quality target | Requirement |
+| --- | --- |
+| Speed | Lighthouse mobile performance score of 90 or more; largest content visible within 2.5 seconds on a mid-range phone |
+| Page weight | First load under about 500 KB, not counting the interactive map |
+| Accessibility | WCAG AA: text contrast of at least 4.5 to 1, checked with a contrast tool for both themes; visible keyboard focus; full keyboard use |
+| Sharing | Page title, description and a preview image made from the latest forecast map |
+| States | A clear message when the forecast is not yet published or the data cannot be loaded |
+
+### Languages
+
+The whole site works in five languages: English, Amharic, Afaan Oromo, Tigrinya and Somali. This covers the landing page, the map page, the legends and the messages.
+
+- **Switching:** a language menu sits in the header. The choice is remembered on the device, and each language has its own address, so a link opens in the language it was shared in.
+- **No text in components:** every piece of interface text lives in a translation file per language. Nothing readable is typed into a component.
+- **Codes from the API:** the API returns codes for sub-seasons and categories, never display text. The frontend turns a code into words in the reader's language.
+- **Review before a language goes live:** the climate terms of each language are reviewed by a native speaker with a meteorology background. A machine translation is only a draft and is marked as one, and a language that has not been reviewed is not offered in the menu.
+- **Order:** English and Amharic come first. Afaan Oromo, Tigrinya and Somali are switched on as their translations pass review.
+- **Scripts and type:** Amharic and Tigrinya are set in Noto Sans Ethiopic with slightly more line height. Afaan Oromo and Somali use the Latin script and Inter. Every screen is checked in each language, because line lengths differ.
+- **Calendar:** the Amharic version shows dates in the Ethiopian calendar. The English version uses the Gregorian calendar.
+- **Numbers:** percentages and rainfall amounts use the same numerals in every language.
+- **Library:** a Next.js internationalisation library, proposed before it is added.
+
+## Sub-seasonal MJO module (phase 2)
+
+A within-season outlook for the next one to three weeks is added after the seasonal system works. It is a separate module and is never mixed into the seasonal regression.
+
+- **Method:** composites. For February to May, build CHIRPS rainfall anomaly maps for each of the eight MJO phases of the RMM index, by pentad or dekad.
+- **Each week:** take the current MJO phase and its forecast for the next two weeks, and show the matching composite map.
+- **Weak MJO:** when the amplitude is weak, the module reports no signal.
+- **Schedule:** its own pipeline, run weekly. Lead time stops at three weeks.
+- **Order:** work on this module does not start until the seasonal forecast is running end to end.
+
+## Pasture outlook for pastoral areas (later phase)
+
+A later phase turns the rainfall forecast into a pasture outlook for the pastoral and agro-pastoral rangelands, where the question people ask is whether there will be grazing.
+
+- **Area:** every rangeland area in the country, taken from a land-cover mask and not from a list of named zones: Borena, the Somali region, Afar, South Omo and the lowlands of Guji and Bale. The outlook is shown only where the rainfall and pasture relation holds for the season. For Belg that is mainly the south and southeast, where it brings the main rains; Afar depends mostly on the Kiremt rains and is served better when that season is added.
+- **Method:** at each grid cell, the past relation between season rainfall from CHIRPS and vegetation greenness from satellite NDVI, with vegetation following rainfall by about one month. The rainfall forecast distribution is passed through that relation.
+- **Output:** a map of the chance that pasture is below normal.
+- **Verification:** the pasture outlook is cross-validated on its own, because two uncertain steps are stacked. It is masked where it has no skill.
+- **Limit:** the system shows the pasture outlook only. Advice on when to sell or move animals is written by livestock specialists, not generated by the system.
+- **Order:** it follows the decision-support features and the MJO module, and does not start until the seasonal system is running end to end.
+
+## Further outlooks for pastoral areas (later phase)
+
+Three more outlooks serve the rangeland areas, alongside the pasture outlook. Each one is shown relative to the normal of its own place. The site never ranks places against each other or shows where conditions are better, because that can draw herds to one area and feed conflict.
+
+### Risk of consecutive poor seasons
+
+One poor season rarely breaks pastoral livelihoods; a run of them does. This outlook gives the chance that the coming season is the second, third or later poor rainy season in a row.
+
+- **Method:** the rainy seasons already past are classed from observed CHIRPS, and the current forecast gives the chance that this season is poor too. Where the last seasons were poor, that chance is the chance of the run continuing.
+- **Seasons counted:** every rainy season of the place, so in the south and southeast both the March to May and the October to December rains count.
+- **Definition of poor:** the below-normal category by default, read from configuration.
+- **Cost:** no new model. The observed part is fact, and the forecast part carries the skill and the mask of the seasonal forecast.
+- **Order:** this is built first of the pastoral outlooks, because it needs only what already exists.
+
+### Water availability
+
+This outlook gives the chance that surface water for livestock, ponds and water points, recharges less than normal.
+
+- **Method:** a simple seasonal water balance, forecast rainfall minus potential evapotranspiration. Evapotranspiration comes from the C3S temperature forecast through a temperature-based formula.
+- **Data added:** C3S temperature forecasts and hindcasts, calibrated against ERA5.
+- **Verification:** against the satellite-based record of water point levels kept by USGS and FEWS NET in the Water Point Viewer, which has a version set up for Ethiopia, and cross-validated on its own.
+- **Limit:** it is an index of recharge, not a volume, and says nothing about boreholes or deep wells.
+
+### Heat stress for livestock
+
+This outlook gives the chance of more heat stress than normal for livestock during the season.
+
+- **Method:** a temperature and humidity index from the C3S forecasts of temperature and dew point, calibrated against the same index from ERA5.
+- **Classes:** the stress thresholds for each kind of animal are read from configuration and set with livestock specialists.
+- **Limit:** a seasonal forecast gives monthly means, so this shows whether the season leans hotter and more humid than normal, not the timing of single hot spells.
+
+## Explanation panel and automatic bulletin (later phase)
+
+A later phase explains each forecast and drafts a short bulletin from it. Both use only the numbers the forecast already holds.
+
+### Why the forecast says what it says
+
+- **Content:** for each issue, the predictors that pushed the forecast towards drier or wetter, and by how much, for the whole country and for each rainfall regime.
+- **Source:** the terms of the fitted regression, each predictor's weight times its current value, carried through the EOF patterns to the map.
+- **Wording:** one plain sentence per main driver, for example that the western Pacific is pushing the south towards a drier season.
+- **Check:** the contributions shown add up to the forecast anomaly. A predictor the model dropped is never named as a cause.
+
+### Automatic bulletin
+
+- **Content:** a short bulletin per zone, in the five languages, covering the outlook, its reliability there, and the main driver.
+- **Method:** a language model drafts the text from a structured table of the forecast numbers for that zone and from nothing else.
+- **Guardrails:** every number in the text is checked automatically against the table, and a bulletin that fails the check is not published. The bulletin states no fact that is not in the table and gives no advice on planting, selling or moving animals.
+- **Review:** a person approves each bulletin before it is published, and the non-English versions are reviewed by native speakers until the wording is trusted.
+- **Label:** each bulletin is marked as drafted automatically from the forecast.
+- **Order:** this is the last phase, after the pasture outlook.
+
+## Development plan
+
+The system is built with Claude Code in phases. Each phase has tests and ends with a written report in a fixed format: what was built, the test results with real numbers, the evidence, every deviation from this methodology, open questions, and what was not done. The report is reviewed against this plan before the next phase starts. The repository layout and the Python environment are set out in the CLAUDE.md file that sits beside this methodology in the repository.
+
+1. Inventory the data already on the laptop. No downloads in this phase.
+2. Ingest the data and convert it to Zarr on the analysis grid.
+3. Build the EOF baseline for one target: the whole season, February to May.
+4. Cross-validate that target and produce its skill maps.
+5. Complete one end-to-end slice for that target: COG output, API endpoint, map on the frontend.
+6. Extend to the two sub-seasons and to the five monthly issues.
+7. Add C3S screening, bias correction, calibration and the hybrid.
+8. Move the run to the scheduled pipeline on GitHub Actions with R2 storage, archiving every issued forecast unchanged.
+9. Add the decision-support features: threshold probabilities, analogue years and the scorecard.
+10. Build the MJO module.
+11. Build the pastoral outlooks: consecutive poor seasons first, then pasture, water and heat stress.
+12. Build the explanation panel and the automatic bulletin.
+
+Most prerequisites are already in place.
+
+| Item | Status |
+| --- | --- |
+| Climate Data Store account and API key | In place. The licences of the seasonal datasets must be accepted on the Climate Data Store site, or downloads fail |
+| CHIRPS data | Already downloaded on the laptop, in another project's folder |
+| C3S data | Already downloaded on the laptop, in another project's folder; coverage to be checked |
+| R2 bucket and access keys | To set up |
+
+The existing data is used where it is.
+
+- It is not copied into the repository. Its folders are given through environment variables and are treated as read-only.
+- The inventory checks that CHIRPS is complete from 1981, and lists which C3S systems, start months, hindcast years and ensemble members are present. Start months January to May over 1993 to 2016 are required.
+- The laptop data serves development and the hindcast. The scheduled pipeline cannot see the laptop, so the prepared Zarr stores are uploaded to R2 once, and after that only the new month is downloaded.
+- A small test dataset, a few years on a coarsened grid, is kept in the repository so the tests run quickly.
+
+## Build order and safeguards
+
+The system is built end to end for one target first, and it shows its skill honestly.
+
+- **Start small:** one target, the whole season, and one model, working from data download to the map on the frontend. The sub-seasons and further models are added only after that works.
+- **Show skill honestly:** Belg skill is low in many areas. Where cross-validated skill is absent, the map is masked or shows climatology.
+- **Benchmark against official forecasts:** compare with the seasonal forecasts of ICPAC and the Ethiopian Meteorological Institute, not only with climatology. The comparison uses the whole-season target, which is what those centres issue.
+- **Track model versions:** C3S systems change version, and the hindcast changes with them. Record which system version and hindcast each calibration was fitted on, and refit when the version changes.
+- **Handle failures:** Climate Data Store downloads can be late or fail. The pipeline sends an email alert on failure, and the previous forecast stays published until the new one is complete.
+
+## Open decisions
+
+These points are not yet fixed and change the details above.
+
+- [ ] Observed SST product: ERSST for the longer record or OISST for the finer grid.
+- [ ] Which C3S systems to download for the skill screening.
+- [ ] Reference period for the tercile categories.
+- [ ] Access to ENACTS from the Ethiopian Meteorological Institute.
+- [ ] Whether to run the U-Net stage at all.
+- [ ] Pooling units for the calibration: neighbouring grid cells or climate zones.
+- [ ] Whether the mask thresholds of 50 and 25 millimetres need adjusting, once the first mask map has been reviewed.
+- [ ] Administrative boundary dataset for the zone-level bulletins, and the land-cover product for the rangeland mask.
+- [ ] Satellite NDVI product for the pasture outlook.
+- [ ] Access to the water point level records for verification.
+- [ ] Heat stress thresholds per kind of animal, from livestock specialists.
+- [ ] Source of the MJO phase forecast for the phase 2 module.
+- [ ] Final site name and logo. The working name is East Africa Seasonal Outlook; it is general, not tied to Belg or to Ethiopia. The colours under Landing page design requirements stand until changed.
+- [ ] Calendar for the Tigrinya, Afaan Oromo and Somali versions: Ethiopian or Gregorian.
