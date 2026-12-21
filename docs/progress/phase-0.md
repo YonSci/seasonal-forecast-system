@@ -18,7 +18,7 @@ Date: 2026-12-22
 | `.gitignore` | The required entries, plus `.pytest_cache/`, `.ruff_cache/`, `*.egg-info/`, `.ipynb_checkpoints/` and `.next/`. Has the exception `!tests/data/**` for the sample files. |
 | `.github/workflows/tests.yml` | Runs on every push and pull request, on ubuntu-latest: `astral-sh/setup-uv@v6`, `uv python install 3.12`, `uv sync --locked`, `uv run ruff check .`, `uv run pytest`. |
 | `README.md` | Short description and quick start. |
-| `.git/` | Git repository on branch `main`. First commit `33b0414` holds all phase 0 files (23 files); this report update is the second commit. No remote is set. |
+| `.git/` | Git repository on branch `main`, pushed to the public GitHub repository https://github.com/YonSci/seasonal-forecast-system (remote `origin`). First commit `33b0414` holds all phase 0 files (23 files); `c737a34` and the commit carrying this update change only this report. |
 
 ## 2. Test results
 
@@ -63,7 +63,19 @@ Resolved 90 packages in 3ms
 exit=0
 ```
 
-The CI workflow has not run yet: the repository has no remote, so nothing has been pushed.
+CI on GitHub Actions, first run on the push of `c737a34` to `main` (run 50915997362, https://github.com/YonSci/seasonal-forecast-system/actions/runs/50915997362). Result: success, job `test` finished in 18 s. Lines from the job log:
+
+```
+Installed Python 3.12.16 in 608ms
+Resolved 90 packages in 1ms
+Installed 87 packages in 1.28s
+All checks passed!
+platform linux -- Python 3.12.16, pytest-9.2.0, pluggy-1.7.0
+collected 1 item
+============================== 1 passed in 0.01s ===============================
+```
+
+`uv sync --locked` accepted the lockfile made on Windows, so `uv.lock` also resolves on Linux. The run raised one annotation: `actions/checkout@v4` and `astral-sh/setup-uv@v6` target Node.js 20, which GitHub is retiring, and were run on Node.js 24 instead. The run still passed.
 
 ## 3. Evidence
 
@@ -105,12 +117,11 @@ Checked against `docs/methodology.md` section by section and against CLAUDE.md. 
 ## 5. Open questions
 
 1. Ethiopia's domain bounds for `config/domains.yaml` are not given in the methodology. They are needed by phase 2 at the latest.
-2. CI cannot run until a GitHub remote is added and `main` is pushed. Adding the remote and pushing are waiting on your instruction.
+2. When to move `actions/checkout` and `astral-sh/setup-uv` to versions that run on Node.js 24. Not urgent: the current versions still run.
 
 ## 6. Not done
 
 - `config/domains.yaml`, `config/seasons.yaml`, `config/predictors.yaml` and `src/seasonal/config.py` are not written; they are left for phase 1 and 2.
 - `api/main.py` and `api/requirements.txt` are not written; they belong to phase 5.
 - `.github/workflows/monthly_forecast.yml` is not written; it belongs to phase 8.
-- No remote is set and nothing has been pushed, so the CI workflow has never run.
 - `.env` has not been created.
