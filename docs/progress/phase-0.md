@@ -7,7 +7,7 @@ Date: 2026-12-22
 | File or folder | What it does |
 | --- | --- |
 | `pyproject.toml` | Package `seasonal` under `src/`, `requires-python = ">=3.12"`, hatchling build backend. Core dependencies and the `dev` group (pytest, ruff) were written by `uv add`, so the lower bounds are uv's resolved versions, not pins typed by hand. Ruff targets py312 and skips `notebooks/` and `frontend/`; pytest looks in `tests/`. |
-| `uv.lock` | Lockfile for 90 resolved packages (2,691 lines). To be committed. |
+| `uv.lock` | Lockfile for 90 resolved packages (2,691 lines). Committed. |
 | `.venv/` | uv virtual environment on CPython 3.12.16, which uv downloaded (21.4 MiB) because no 3.12 was installed. Git-ignored. |
 | `src/seasonal/__init__.py` | The package, with `__version__ = "0.1.0"` only. |
 | `src/seasonal/{data,predictors,models,validation,outputs,pipeline}/` | Empty subpackage folders, each holding only `.gitkeep`. No `__init__.py` or placeholder modules; each phase adds those. |
@@ -18,7 +18,7 @@ Date: 2026-12-22
 | `.gitignore` | The required entries, plus `.pytest_cache/`, `.ruff_cache/`, `*.egg-info/`, `.ipynb_checkpoints/` and `.next/`. Has the exception `!tests/data/**` for the sample files. |
 | `.github/workflows/tests.yml` | Runs on every push and pull request, on ubuntu-latest: `astral-sh/setup-uv@v6`, `uv python install 3.12`, `uv sync --locked`, `uv run ruff check .`, `uv run pytest`. |
 | `README.md` | Short description and quick start. |
-| `.git/` | `git init` only. Nothing has been committed. |
+| `.git/` | Git repository on branch `main`. First commit `33b0414` holds all phase 0 files (23 files); this report update is the second commit. No remote is set. |
 
 ## 2. Test results
 
@@ -63,7 +63,7 @@ Resolved 90 packages in 3ms
 exit=0
 ```
 
-The CI workflow has not run yet: the repository has no commit and no remote.
+The CI workflow has not run yet: the repository has no remote, so nothing has been pushed.
 
 ## 3. Evidence
 
@@ -105,12 +105,12 @@ Checked against `docs/methodology.md` section by section and against CLAUDE.md. 
 ## 5. Open questions
 
 1. Ethiopia's domain bounds for `config/domains.yaml` are not given in the methodology. They are needed by phase 2 at the latest.
-2. CI cannot run until a GitHub remote is added and a commit is pushed. Commit and push are waiting on your instruction.
+2. CI cannot run until a GitHub remote is added and `main` is pushed. Adding the remote and pushing are waiting on your instruction.
 
 ## 6. Not done
 
 - `config/domains.yaml`, `config/seasons.yaml`, `config/predictors.yaml` and `src/seasonal/config.py` are not written; they are left for phase 1 and 2.
 - `api/main.py` and `api/requirements.txt` are not written; they belong to phase 5.
 - `.github/workflows/monthly_forecast.yml` is not written; it belongs to phase 8.
-- No commit has been made and no remote is set, so the CI workflow has never run.
+- No remote is set and nothing has been pushed, so the CI workflow has never run.
 - `.env` has not been created.
