@@ -193,7 +193,7 @@ If a required variable is missing, fail with a message that names it. Do not fal
 
 Write `src/seasonal/data/inventory.py`, run as `python -m seasonal.data.inventory`. It reads the two existing data folders and writes `docs/data_inventory.md`. It downloads and modifies nothing.
 
-Report for CHIRPS: file format, spatial resolution, spatial extent, first and last month, any missing months since 1981.
+Report for CHIRPS: file format, spatial resolution, spatial extent, first and last month, any missing months since 1993.
 
 Report for C3S, per forecast system: system name and version, variables, file format, start months present, hindcast years present, real-time years present, number of ensemble members, lead months covered.
 

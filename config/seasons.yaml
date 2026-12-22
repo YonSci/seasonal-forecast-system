@@ -1,0 +1,13 @@
+# One entry per season. Values from docs/methodology.md.
+# Months are numbers, 1 = January.
+
+belg:
+  name: Belg
+  months: [2, 3, 4, 5]               # whole season, February to May
+  sub_seasons:
+    FM: [2, 3]                       # February to March
+    AM: [4, 5]                       # April to May
+  start_months: [1, 2, 3, 4, 5]      # forecast issues, January to May
+  record_start_year: 1993            # first year of every record (decision 2026-12-22)
+  hindcast_period: [1993, 2016]      # C3S calibration; later years are real-time
+  c3s_variables: [rainfall, sst]     # needed from each C3S system

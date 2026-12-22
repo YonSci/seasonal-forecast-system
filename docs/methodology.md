@@ -1,6 +1,6 @@
 # Belg seasonal rainfall forecast for Ethiopia: methodology
 
-As of 2026-12-21. This file is the specification for the system. Follow it when implementing; items under "Open decisions" are not fixed yet and must be confirmed before they are hard-coded.
+As of 2026-12-22. This file is the specification for the system. Follow it when implementing; items under "Open decisions" are not fixed yet and must be confirmed before they are hard-coded.
 
 ## Objective and scope
 
@@ -8,7 +8,7 @@ The forecast is a gridded map of Belg (February to May) rainfall over the whole 
 
 - **Output:** rainfall anomaly maps and tercile probability maps (below, near and above normal) on a 0.25 degree grid aligned with CHIRPS.
 - **Approach:** an EOF-based statistical model first, then calibrated C3S dynamical forecasts, then a hybrid of the two.
-- **Principle:** simple models first. The observed record holds about 45 seasons, so complex models overfit easily. Every later model has to beat the EOF baseline in cross-validation to be kept.
+- **Principle:** simple models first. The observed record holds about 34 seasons, so complex models overfit easily. Every later model has to beat the EOF baseline in cross-validation to be kept.
 - **Users:** climate experts and extension workers. The map page carries the full probability and skill maps; the landing page and the summaries say the same in plain language.
 
 ## Scope beyond Belg and Ethiopia
@@ -56,19 +56,21 @@ CHIRPS is the observed rainfall and the C3S seasonal systems are the dynamical m
 
 | Role | Dataset | Variables | Period used |
 | --- | --- | --- | --- |
-| Observed rainfall (predictand) | CHIRPS | Monthly rainfall, summed to whole-season and sub-season totals | 1981 to 2026 |
+| Observed rainfall (predictand) | CHIRPS | Monthly rainfall, summed to whole-season and sub-season totals | 1993 to 2026 |
 | Dynamical forecasts | C3S multi-system seasonal forecasts, Climate Data Store | Rainfall and SST, all ensemble members | Hindcast 1993 to 2016 |
-| Observed SST predictors | NOAA ERSST or OISST | Monthly SST fields and indices | 1981 to 2026 |
+| Observed SST predictors | NOAA ERSST or OISST | Monthly SST fields and indices | 1993 to 2026 |
 | Forecast SST predictors | ECMWF seasonal system, through C3S | Forecast SST for the target sub-season | Hindcast 1993 to 2016 |
-| Atmospheric predictors | ERA5 | 850 hPa zonal wind, upper-level wind for the jet, sea level pressure | 1981 to 2026 |
+| Atmospheric predictors | ERA5 | 850 hPa zonal wind, upper-level wind for the jet, sea level pressure | 1993 to 2026 |
 | Independent validation | ENACTS, Ethiopian Meteorological Institute | Gridded station-blended rainfall | As available |
 
 All fields are brought to one analysis grid of 0.25 degrees aligned with CHIRPS: CHIRPS is averaged up to it and the C3S fields are interpolated down to it.
 
 Two training periods follow from these records.
 
-- **Statistical model:** 1981 to 2026, the full CHIRPS record, about 46 seasons.
+- **Statistical model:** 1993 to 2026, the same start as the C3S hindcasts, about 34 seasons.
 - **Dynamical calibration:** 1993 to 2016, the common C3S hindcast period, 24 seasons. This is short, so the calibration is kept simple.
+
+Decision of 2026-12-22: every record starts in 1993, the observed rainfall and the observed predictors included, because most C3S systems start their hindcasts in 1993. The statistical model, the calibration and the hybrid then share one starting year. The earlier plan started the statistical model in 1981; the cost of the change is about 12 fewer seasons for it.
 
 Two data cautions apply.
 
@@ -225,7 +227,7 @@ Every step that looks at the data sits inside the cross-validation loop. Skill i
 
 The statistical baseline is finished and scored before any dynamical data is brought in.
 
-1. Define the domain and the dry-cell mask on the 0.25 degree grid, and build the CHIRPS whole-season, February to March and April to May rainfall fields for 1981 to 2026.
+1. Define the domain and the dry-cell mask on the 0.25 degree grid, and build the CHIRPS whole-season, February to March and April to May rainfall fields for 1993 to 2026.
 2. Build the predictor indices and fields from NOAA SST and ERA5 for the same years.
 3. Fit and cross-validate the EOF baseline for the three targets. Record the skill maps.
 4. Download the C3S hindcasts for 1993 to 2016. Screen each system and calibrate the ones retained.
@@ -379,14 +381,14 @@ The explanatory sections are written for a reader who is not a climate scientist
 
 | Source | What is used |
 | --- | --- |
-| CHIRPS | Observed rainfall since 1981 |
+| CHIRPS | Observed rainfall since 1993 |
 | C3S, the Copernicus Climate Change Service | Seasonal forecasts of rainfall and ocean temperature from international climate models |
 | NOAA | Observed ocean surface temperatures |
 | ERA5 | Observed winds and air pressure |
 
 **Method in brief, draft text**
 
-1. We learn from the past. More than 40 years of rainfall records are compared with ocean temperatures and winds in the month before each forecast.
+1. We learn from the past. More than 30 years of rainfall records are compared with ocean temperatures and winds in the month before each forecast.
 2. We add forecasts from international climate models and correct them against the rainfall that was actually observed.
 3. We combine the two and give the result as the chance of a drier, normal or wetter season, and we show where the forecast should not be relied on.
 
@@ -556,7 +558,7 @@ Most prerequisites are already in place.
 The existing data is used where it is.
 
 - It is not copied into the repository. Its folders are given through environment variables and are treated as read-only.
-- The inventory checks that CHIRPS is complete from 1981, and lists which C3S systems, start months, hindcast years and ensemble members are present. Start months January to May over 1993 to 2016 are required.
+- The inventory checks that CHIRPS is complete from 1993, and lists which C3S systems, start months, hindcast years and ensemble members are present. Start months January to May over 1993 to 2016 are required.
 - The laptop data serves development and the hindcast. The scheduled pipeline cannot see the laptop, so the prepared Zarr stores are uploaded to R2 once, and after that only the new month is downloaded.
 - A small test dataset, a few years on a coarsened grid, is kept in the repository so the tests run quickly.
 
