@@ -113,3 +113,81 @@ def seasons(config_dir: Path | None = None) -> dict[str, Season]:
         key: _season(key, entry)
         for key, entry in _read_yaml("seasons.yaml", config_dir).items()
     }
+
+
+@dataclass(frozen=True)
+class DryMask:
+    season_min_mm: float
+    sub_season_min_mm: float
+    mask_zero_lower_tercile: bool
+
+
+@dataclass(frozen=True)
+class Domain:
+    key: str
+    name: str
+    south: float
+    north: float
+    west: float
+    east: float
+    resolution: float
+    min_valid_fraction: float
+    dry_mask: DryMask
+
+
+def _on_lines(value: float, step: float) -> bool:
+    return abs(value / step - round(value / step)) < 1e-6
+
+
+def _domain(key: str, entry: dict) -> Domain:
+    try:
+        b, m = entry["bounds"], entry["dry_mask"]
+        domain = Domain(
+            key=key,
+            name=str(entry["name"]),
+            south=float(b["south"]),
+            north=float(b["north"]),
+            west=float(b["west"]),
+            east=float(b["east"]),
+            resolution=float(entry["resolution"]),
+            min_valid_fraction=float(entry["min_valid_fraction"]),
+            dry_mask=DryMask(
+                season_min_mm=float(m["season_min_mm"]),
+                sub_season_min_mm=float(m["sub_season_min_mm"]),
+                mask_zero_lower_tercile=bool(m["mask_zero_lower_tercile"]),
+            ),
+        )
+    except (KeyError, TypeError, ValueError) as e:
+        raise ConfigError(
+            f"Domain '{key}' in domains.yaml is incomplete or invalid: {e!r}"
+        ) from e
+    if not (domain.south < domain.north and domain.west < domain.east):
+        raise ConfigError(
+            f"Domain '{key}': bounds are not ordered south < north, west < east."
+        )
+    if domain.resolution <= 0:
+        raise ConfigError(f"Domain '{key}': resolution must be positive.")
+    for name in ("south", "north", "west", "east"):
+        if not _on_lines(getattr(domain, name), domain.resolution):
+            raise ConfigError(
+                f"Domain '{key}': bound {name} is not on a {domain.resolution} degree grid line."
+            )
+    if not 0 < domain.min_valid_fraction <= 1:
+        raise ConfigError(f"Domain '{key}': min_valid_fraction must be in (0, 1].")
+    return domain
+
+
+def domains(config_dir: Path | None = None) -> dict[str, Domain]:
+    """All domains in domains.yaml, keyed as in the file."""
+    return {
+        key: _domain(key, entry)
+        for key, entry in _read_yaml("domains.yaml", config_dir).items()
+    }
+
+
+def domain(key: str, config_dir: Path | None = None) -> Domain:
+    """One domain by key; an unknown key raises ConfigError listing the known ones."""
+    known = domains(config_dir)
+    if key not in known:
+        raise ConfigError(f"Unknown domain '{key}'. Known: {', '.join(sorted(known))}.")
+    return known[key]

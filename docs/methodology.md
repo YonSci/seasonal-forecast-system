@@ -56,7 +56,7 @@ CHIRPS is the observed rainfall and the C3S seasonal systems are the dynamical m
 
 | Role | Dataset | Variables | Period used |
 | --- | --- | --- | --- |
-| Observed rainfall (predictand) | CHIRPS | Monthly rainfall, summed to whole-season and sub-season totals | 1993 to 2026 |
+| Observed rainfall (predictand) | CHIRPS v3.0 | Monthly rainfall, summed to whole-season and sub-season totals | 1993 to 2026 |
 | Dynamical forecasts | C3S multi-system seasonal forecasts, Climate Data Store | Rainfall and SST, all ensemble members | Hindcast 1993 to 2016 |
 | Observed SST predictors | NOAA ERSST or OISST | Monthly SST fields and indices | 1993 to 2026 |
 | Forecast SST predictors | ECMWF seasonal system, through C3S | Forecast SST for the target sub-season | Hindcast 1993 to 2016 |
@@ -71,6 +71,8 @@ Two training periods follow from these records.
 - **Dynamical calibration:** 1993 to 2016, the common C3S hindcast period, 24 seasons. This is short, so the calibration is kept simple.
 
 Decision of 2026-12-22: every record starts in 1993, the observed rainfall and the observed predictors included, because most C3S systems start their hindcasts in 1993. The statistical model, the calibration and the hybrid then share one starting year. The earlier plan started the statistical model in 1981; the cost of the change is about 12 fewer seasons for it.
+
+Decision of 2026-12-22: the observed rainfall is CHIRPS v3.0, the monthly 0.05 degree Africa product, averaged up to the 0.25 degree analysis grid. CHIRPS v2.0 is not used.
 
 Two data cautions apply.
 

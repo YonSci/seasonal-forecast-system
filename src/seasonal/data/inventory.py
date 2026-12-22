@@ -25,6 +25,7 @@ import polars as pl
 import xarray as xr
 
 from seasonal import config
+from seasonal.data.readonly import compare_snapshots, snapshot
 
 NETCDF = {".nc", ".nc4"}
 GEOTIFF = {".tif", ".tiff"}
@@ -77,33 +78,6 @@ MEMBER_DIMS = ("number", "realization", "member", "ensemble")
 LAT_NAMES = ("lat", "latitude", "y", "Y")
 LON_NAMES = ("lon", "longitude", "x", "X")
 CHIRPS_GRID = 0.25  # the analysis grid of docs/methodology.md
-
-
-# --------------------------------------------------------------------------- read-only check
-
-
-def snapshot(folders: list[Path]) -> dict[str, tuple[int, int]]:
-    """Size and modification time (ns) of every file under the folders."""
-    state = {}
-    for root in folders:
-        for dirpath, _, names in os.walk(root):
-            for name in names:
-                path = os.path.join(dirpath, name)
-                st = os.stat(path)
-                state[path] = (st.st_size, st.st_mtime_ns)
-    return state
-
-
-def compare_snapshots(before: dict, after: dict) -> list[str]:
-    """Every file added, removed or changed between two snapshots."""
-    changes = [f"added: {p}" for p in sorted(after.keys() - before.keys())]
-    changes += [f"removed: {p}" for p in sorted(before.keys() - after.keys())]
-    changes += [
-        f"changed: {p}"
-        for p in sorted(before.keys() & after.keys())
-        if before[p] != after[p]
-    ]
-    return changes
 
 
 # --------------------------------------------------------------------------- helpers

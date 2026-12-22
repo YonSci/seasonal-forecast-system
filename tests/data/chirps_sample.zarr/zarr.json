@@ -1,0 +1,16 @@
+{
+  "attributes": {
+    "title": "Sample of CHIRPS v3.0 monthly precipitation for tests",
+    "source": "CHIRPS v3.0 monthly precipitation on the 0.25 degree Ethiopia grid",
+    "domain": "ethiopia",
+    "years": [
+      1993,
+      2004
+    ],
+    "block_factor": 4,
+    "created_utc": "2026-12-22T14:14:14+00:00",
+    "built_by": "python -m seasonal.data.sample"
+  },
+  "zarr_format": 3,
+  "node_type": "group"
+}

@@ -1,0 +1,16 @@
+# One entry per country. Bounds are cell edges in degrees and must lie on
+# the 0.25 degree lines of the CHIRPS grid. Values from docs/methodology.md.
+
+ethiopia:
+  name: Ethiopia
+  bounds:
+    south: 3.0
+    north: 15.0
+    west: 33.0
+    east: 48.0
+  resolution: 0.25                 # analysis grid, aligned with CHIRPS
+  min_valid_fraction: 0.5          # a cell needs at least 13 of its 25 CHIRPS 0.05 degree cells
+  dry_mask:                        # used from phase 3; open decision: review after the first mask map
+    season_min_mm: 50              # mean whole-season total below this: masked
+    sub_season_min_mm: 25          # mean sub-season total below this: masked
+    mask_zero_lower_tercile: true  # masked where the lower tercile boundary is zero
