@@ -57,7 +57,8 @@ seasonal-forecast/
 ├── config/
 │   ├── domains.yaml           one entry per country: bounds, 0.25 degree grid, dry-cell mask threshold (Ethiopia first)
 │   ├── seasons.yaml           one entry per season: months, sub-seasons, start months (Belg first)
-│   └── predictors.yaml        predictor pool per season and country
+│   ├── predictors.yaml        predictor pool per season and country
+│   └── models.yaml            model settings, such as the range for the number of EOF components
 ├── src/
 │   └── seasonal/
 │       ├── config.py          reads .env and the YAML files

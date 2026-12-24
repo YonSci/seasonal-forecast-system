@@ -51,6 +51,8 @@ testpaths = ["tests"]
 filterwarnings = [
     "error",
     "ignore:The 'generic' unit for NumPy timedelta is deprecated:DeprecationWarning:flox.*",
+    # raised by xarray inside xeofs' own preprocessing; not code of this project
+    "ignore:Deleting a single level of a MultiIndex is deprecated:FutureWarning:xeofs.*",
 ]
 
 [dependency-groups]

@@ -235,6 +235,10 @@ def predictor_settings(config_dir: Path | None = None) -> dict:
             raise ConfigError(
                 f"Predictor '{key}' is marked published but has no reference."
             )
+        if entry.get("detrend") not in (None, "linear"):
+            raise ConfigError(
+                f"Predictor '{key}': detrend must be 'linear' or left out."
+            )
     for season, countries in content["pools"].items():
         for country, pool in countries.items():
             unknown = set(pool["predictors"]) - set(content["predictors"])
@@ -254,3 +258,37 @@ def predictor_pool(season: str, domain: str, config_dir: Path | None = None) -> 
         raise ConfigError(
             f"No predictor pool for season '{season}' and country '{domain}'."
         ) from e
+
+
+@dataclass(frozen=True)
+class EofSettings:
+    min_components: int
+    max_components: int
+    n_alphas: int
+    alpha_ratio: float
+    max_iter: int
+
+
+def eof_settings(config_dir: Path | None = None) -> EofSettings:
+    """The eof_baseline section of models.yaml."""
+    content = _read_yaml("models.yaml", config_dir)
+    try:
+        m = content["eof_baseline"]
+        s = EofSettings(
+            min_components=int(m["components"]["min"]),
+            max_components=int(m["components"]["max"]),
+            n_alphas=int(m["lasso"]["n_alphas"]),
+            alpha_ratio=float(m["lasso"]["alpha_ratio"]),
+            max_iter=int(m["lasso"]["max_iter"]),
+        )
+    except (KeyError, TypeError, ValueError) as e:
+        raise ConfigError(
+            f"models.yaml eof_baseline is incomplete or invalid: {e!r}"
+        ) from e
+    if not 1 <= s.min_components <= s.max_components:
+        raise ConfigError("models.yaml eof_baseline: need 1 <= components.min <= max.")
+    if s.n_alphas < 2 or not 0 < s.alpha_ratio < 1:
+        raise ConfigError(
+            "models.yaml eof_baseline: need n_alphas >= 2, 0 < alpha_ratio < 1."
+        )
+    return s

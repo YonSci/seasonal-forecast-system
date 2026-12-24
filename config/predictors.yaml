@@ -9,6 +9,8 @@
 # the date line. Area means are weighted by the cosine of latitude; SST means
 # use sea cells only. Cells count when their centre lies inside the box, edges
 # included. Predictors are standardised inside the cross-validation loop.
+# "detrend: linear" marks the predictors whose straight-line trend is removed
+# inside the loop, fitted on the training years only (the six SST predictors).
 
 fields:
   ersst:
@@ -29,6 +31,7 @@ predictors:
     reference: Standard Nino 3.4 region of NOAA
     kind: box_mean
     field: ersst
+    detrend: linear                # straight-line trend removed inside the loop (decision 2026-12-24)
     box: {south: -5, north: 5, west: -170, east: -120}
     units: degC
 
@@ -38,6 +41,7 @@ predictors:
     reference: Funk and Hoell (2013), Journal of Climate 26, 9545-9562, doi:10.1175/JCLI-D-12-00344.1
     kind: box_difference
     field: ersst
+    detrend: linear                # straight-line trend removed inside the loop (decision 2026-12-24)
     first: {south: -5, north: 5, west: 160, east: -150}     # Nino 4
     second: {south: 0, north: 10, west: 130, east: 150}     # west Pacific
     sign: >-
@@ -54,6 +58,7 @@ predictors:
     reference: The western box of the dipole mode index
     kind: box_mean
     field: ersst
+    detrend: linear                # straight-line trend removed inside the loop (decision 2026-12-24)
     box: {south: -10, north: 10, west: 50, east: 70}
     units: degC
 
@@ -63,6 +68,7 @@ predictors:
     reference: Dipole mode index, Saji et al. (1999), Nature 401, 360-363
     kind: box_difference
     field: ersst
+    detrend: linear                # straight-line trend removed inside the loop (decision 2026-12-24)
     first: {south: -10, north: 10, west: 50, east: 70}
     second: {south: -10, north: 0, west: 90, east: 110}
     sign: first minus second (west minus east)
@@ -74,6 +80,7 @@ predictors:
     reference: Funk et al. (2014)
     kind: box_mean
     field: ersst
+    detrend: linear                # straight-line trend removed inside the loop (decision 2026-12-24)
     box: {south: -15, north: 0, west: 60, east: 90}
     units: degC
 
@@ -82,6 +89,7 @@ predictors:
     status: project definition
     kind: box_mean
     field: ersst
+    detrend: linear                # straight-line trend removed inside the loop (decision 2026-12-24)
     box: {south: 30, north: 45, west: 0, east: 35}   # takes in 5 Black Sea cells of ERSST; they stay in (decision 2026-12-23)
     units: degC
 

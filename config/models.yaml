@@ -1,0 +1,10 @@
+# Model settings. Values from docs/methodology.md, Stage 1.
+
+eof_baseline:
+  components:                 # number of leading EOF components kept
+    min: 4                    # chosen inside cross-validation from this range
+    max: 6                    # (lowest leave-one-year-out error, decision 2026-12-24)
+  lasso:                      # strength chosen by leave-one-year-out within the training years
+    n_alphas: 100             # candidate strengths, log-spaced from the largest useful one
+    alpha_ratio: 0.001        # smallest candidate as a share of the largest
+    max_iter: 100000
