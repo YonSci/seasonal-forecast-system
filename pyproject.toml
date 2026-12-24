@@ -46,9 +46,16 @@ extend-exclude = ["notebooks", "frontend"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# Warnings fail the tests, except one raised inside flox's own import code
+# (np.timedelta64("NaT") without a unit), which this project cannot change.
+filterwarnings = [
+    "error",
+    "ignore:The 'generic' unit for NumPy timedelta is deprecated:DeprecationWarning:flox.*",
+]
 
 [dependency-groups]
 dev = [
+    "matplotlib>=3.11.2",
     "pytest>=9.2.0",
     "ruff>=0.17.8",
 ]

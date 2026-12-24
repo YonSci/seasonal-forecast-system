@@ -2,7 +2,9 @@
 
 Run as ``python -m seasonal.data.chirps --domain <key>``. It reads the CHIRPS
 v3.0 monthly 0.05 degree GeoTIFFs (``chirps-v3.0.YYYY.MM.tif``) found under
-SEASONAL_CHIRPS_DIR, cuts each to the domain, averages 5 x 5 blocks up to the
+SEASONAL_CHIRPS_DIR and, when present, the months this project downloaded itself
+into ``<SEASONAL_DATA_DIR>/raw/chirps_v3/africa_monthly/`` (1981 to 1992). A month
+found in both places stops the ingest. It cuts each file to the domain, averages 5 x 5 blocks up to the
 0.25 degree analysis grid with xarray ``coarsen``, and writes
 ``<SEASONAL_DATA_DIR>/zarr/chirps_v3_monthly_<domain>.zarr``.
 
@@ -40,6 +42,17 @@ FILE_PATTERN = re.compile(r"^chirps-v3\.0\.(\d{4})\.(\d{2})\.tif$")
 MISSING_VALUE = -9999.0
 SOURCE_RESOLUTION = 0.05
 TIME_CHUNK = 120
+
+
+def source_folders(data_dir: Path | None = None) -> list[Path]:
+    """The read-only SEASONAL_CHIRPS_DIR folders, plus this project's own downloads."""
+    folders = config.data_folders(config.CHIRPS_DIR_VAR)
+    downloaded = (
+        (data_dir or config.data_dir()) / "raw" / "chirps_v3" / "africa_monthly"
+    )
+    if downloaded.is_dir():
+        folders.append(downloaded)
+    return folders
 
 
 def store_path(domain: config.Domain, data_dir: Path | None = None) -> Path:
@@ -293,9 +306,7 @@ def main(argv: list[str] | None = None) -> None:
     config.load_env()
     domain = config.domain(args.domain)
     store = store_path(domain)
-    n = ingest(
-        config.data_folders(config.CHIRPS_DIR_VAR), domain, store, rebuild=args.rebuild
-    )
+    n = ingest(source_folders(), domain, store, rebuild=args.rebuild)
     ds = open_chirps(domain)
     first, last = (str(v)[:7] for v in ds["time"].values[[0, -1]])
     print(

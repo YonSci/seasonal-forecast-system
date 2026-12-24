@@ -17,7 +17,7 @@ def test_ethiopia_domain_and_grid():
     )
     assert domain.resolution == 0.25
     assert domain.min_valid_fraction == 0.5
-    assert domain.dry_mask == config.DryMask(50, 25, True)
+    assert domain.dry_mask == config.DryMask(50, 25, True, (1981, 2026))
     lat, lon = analysis_grid(domain)
     assert (lat.size, lon.size) == (48, 60)
     assert (lat[0], lat[-1], lon[0], lon[-1]) == (3.125, 14.875, 33.125, 47.875)
@@ -39,7 +39,8 @@ def test_bound_off_the_grid_is_refused(tmp_path):
     (tmp_path / "domains.yaml").write_text(
         "bad:\n  name: Bad\n  bounds: {south: 3.1, north: 15.0, west: 33.0, east: 48.0}\n"
         "  resolution: 0.25\n  min_valid_fraction: 0.5\n"
-        "  dry_mask: {season_min_mm: 50, sub_season_min_mm: 25, mask_zero_lower_tercile: true}\n",
+        "  country_mask: {source: test, iso3: TST, min_area_fraction: 0.5}\n"
+        "  dry_mask: {season_min_mm: 50, sub_season_min_mm: 25, mask_zero_lower_tercile: true, period: [1981, 2026]}\n",
         encoding="utf-8",
     )
     with pytest.raises(config.ConfigError, match="bound south"):

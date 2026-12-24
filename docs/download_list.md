@@ -1,73 +1,55 @@
-# Download list: observed predictors (draft for approval)
+# Download list for phase 3
 
-Status: **draft, not approved. Nothing has been downloaded.** Date: 2026-12-22.
+Status: **awaiting approval. Nothing has been downloaded.** Date: 2026-12-22.
 
-The statistical baseline of phase 3 predicts from observed SST and ERA5 (methodology, Predictors and Data). Neither is on the laptop. This list says what would be fetched, from where, and how large it is. Approve it, change it or reject it, line by line.
+This replaces the list approved earlier today for 1992 to 2026. The statistical model is now trained on 1981 to 2026, so the observed records start earlier, and CHIRPS v3.0 for 1981 to 1992 has to be fetched too.
 
-Everything goes into this project's own folder, `data/raw/` under `SEASONAL_DATA_DIR`, which git ignores. Each file is read once and converted to Zarr. The read-only folders of other projects are not touched.
+Every file goes into this project's own folder, `<SEASONAL_DATA_DIR>/raw/`, which git ignores. Each is read once and converted to Zarr. The read-only folders of other projects are not touched. The CHIRPS ingest reads the 1993 onwards files where they already are, and the new 1981 to 1992 files from `raw/`.
 
-## Period
+## Summary
 
-**January 1992 to November 2026, every month.** The methodology's records start in 1993. The January 1993 forecast uses the predictors of December 1992, and the analogue years compare whether ENSO is strengthening or weakening, which needs the months before. A whole year of 1992 covers both. November 2026 is the latest month published.
+| # | Dataset | Variables | Period | Files or requests | Size |
+| --- | --- | --- | --- | --- | --- |
+| 1 | CHIRPS v3.0 monthly, Africa, 0.05 degree GeoTIFF, final | Rainfall | 1981-01 to 1992-12 | 144 files | about 720 MB (three files checked: 4,961,858 to 5,359,126 bytes) |
+| 2 | NOAA ERSST v5, monthly, 2 degree NetCDF | SST | 1980-12 to 2026-11 | 552 files | about 85 MB (1980-12: 134,832 bytes and 2026-11: 168,249 bytes, both checked) |
+| 3a | ERA5 `reanalysis-era5-pressure-levels-monthly-means` | `u_component_of_wind` at 850 and 200 hPa | 1980-12 to 2026-11 | 47 requests | about 370 MB (estimate) |
+| 3b | ERA5 `reanalysis-era5-single-levels-monthly-means` | `mean_sea_level_pressure` | 1980-12 to 2026-11 | 47 requests | about 185 MB (estimate) |
+| 4 | geoBoundaries gbOpen, Ethiopia ADM0, GeoJSON | National border | Boundary year 2016, build of 2026-11-02 | 1 file | 125,115 bytes (checked) |
 
-## 1. Observed SST: one of two products (open decision)
+The total is about 1.4 GB. "Checked" means the size was read from the server's response headers without downloading.
 
-| | A. ERSST v5 (recommended) | B. OISST v2.1 |
-| --- | --- | --- |
-| Grid | 2 degrees, monthly | 0.25 degrees, monthly means of daily analyses |
-| Source | NOAA NCEI, one file per month: `https://www.ncei.noaa.gov/pub/data/cmb/ersst/v5/netcdf/ersst.v5.YYYYMM.nc` | NOAA PSL, one file for the whole record: `https://downloads.psl.noaa.gov/Datasets/noaa.oisst.v2.highres/sst.mon.mean.nc` |
-| Size | 168,249 bytes for 2026-11 (checked); about 70 MB for the 419 months | 2,252,003,653 bytes, about 2.25 GB (checked) |
-| Latest update | 2026-12-03 (checked) | 2026-12-15 (checked) |
-| Monthly update | Download one new 168 KB file | Download the whole 2.25 GB file again, or build the month from daily files |
-| For the predictors | The standard grid for Niño 3.4 and for the western Pacific gradient in the literature. Coarse for the Mediterranean and for small boxes | Resolves the Mediterranean and coastal boxes better |
-| Network | NOAA, no account needed | NOAA, no account needed |
+## 1. CHIRPS v3.0, 1981 to 1992
 
-The 1 degree OISST v2 product was also checked. It was last updated on 2023-02-07, so it does not reach 2026 and is not offered.
+- **Source:** `https://data.chc.ucsb.edu/products/CHIRPS/v3.0/monthly/africa/tifs/chirps-v3.0.YYYY.MM.tif`, the same product and naming as the 1993 onwards files on the laptop.
+- **Version:** the server's 1981 to 1992 files are dated 2024-11-28, the same processing date as the laptop's 1993-01 file. That file was compared with the server: same size, 4,853,850 bytes, and same date.
+- **Purpose:** the 1981 to 1992 seasons of the statistical model.
 
-**Recommended: A, ERSST v5.** It is small, it updates one file a month, and it is the usual basis for the ENSO and western Pacific indices that carry most of the expected skill. Its 2 degree grid is still enough for a Mediterranean box mean. Choosing it closes the open decision "ERSST or OISST" in the methodology.
+## 2. ERSST v5, December 1980 to November 2026
 
-## 2. ERA5, from the Climate Data Store
+- **Source:** NOAA NCEI, `https://www.ncei.noaa.gov/pub/data/cmb/ersst/v5/netcdf/ersst.v5.YYYYMM.nc`, one file per month, no account.
+- **Why it starts in December 1980:** the January issue for the 1981 season uses December predictors.
+- **Purpose:** Niño 3.4, the western Pacific gradient, the western and central Indian Ocean, the Indian Ocean Dipole and the Mediterranean, as defined under "Index definitions" in the methodology.
 
-This needs the Climate Data Store login, which exists in `~/.cdsapirc` on this machine; the key itself was not read. It also needs the ERA5 licence accepted on the Climate Data Store site.
+## 3. ERA5, December 1980 to November 2026
 
-| # | Dataset | Variables | Levels | Purpose (methodology, Predictors) |
-| --- | --- | --- | --- | --- |
-| 2a | `reanalysis-era5-pressure-levels-monthly-means` | `u_component_of_wind` | 850 and 200 hPa | 850 hPa: zonal wind over the equatorial Indian Ocean (Walker circulation). 200 hPa: position of the subtropical westerly jet |
-| 2b | `reanalysis-era5-single-levels-monthly-means` | `mean_sea_level_pressure` | surface | Red Sea trough, strength of the Arabian High |
+- **Source:** the Climate Data Store, with the existing login in `~/.cdsapirc`. The ERA5 licence must be accepted on the Climate Data Store site.
+- **Settings:**
+  - `product_type`: `monthly_averaged_reanalysis`;
+  - area: 50 N, 20 W, 30 S, 110 E, which holds every ERA5 index box (equatorial Indian Ocean, the jet band over 20 to 60 E, Red Sea, north Arabian Sea) with a margin;
+  - native 0.25 degree grid;
+  - GRIB, read once with cfgrib and converted to Zarr.
+- **Requests:** one per dataset and year. For 1980 only December is requested; for 1981 to 2026, every month (2026 to November). That makes 47 per dataset, 94 in all, so that a failure repeats one year only.
+- **Size estimate, not checked:** 321 x 521 points per field, at about 2 bytes per value. That gives 1,104 wind fields and 552 pressure fields.
+- **ERA5T:** the latest months are the preliminary ERA5T. The pipeline replaces them later.
 
-Common settings for 2a and 2b:
+## 4. geoBoundaries, Ethiopia ADM0
 
-- `product_type`: `monthly_averaged_reanalysis`
-- Years 1992 to 2026, months January to December. Months not yet published are skipped by the server, so the last month is 2026-11.
-- Area: 50 N, 20 W, 30 S, 110 E. This covers the equatorial Indian Ocean, the Red Sea, Arabia, the Mediterranean and North Africa with a margin. The exact index boxes are set in `config/predictors.yaml` in phase 3, inside this area.
-- Grid: native 0.25 degrees, no interpolation by the server.
-- Format: GRIB, read once with cfgrib and converted to Zarr (CLAUDE.md).
-- Requests: one per dataset and year, 35 years x 2 datasets = 70 requests, so that a failure repeats one year only.
-- Size: about 0.4 GB in all. This is an estimate, not checked: 321 x 521 points per field, 1,257 fields, about 2 bytes per value.
-- The latest months of ERA5 are the preliminary ERA5T. The file records which; the pipeline replaces them later.
+- **Source:** the geoBoundaries API entry `https://www.geoboundaries.org/api/current/gbOpen/ETH/ADM0/`. It points to `geoBoundaries-ETH-ADM0.geojson`, the full geometry, not the simplified one.
+- **Origin:** Open Africa and Code for Ethiopia data, boundary year 2016.
+- **Licence:** Open Data Commons Open Database License 1.0. Credit is required, and a derived database that is published keeps the same licence. That applies to the 1 degree test mask committed in `tests/data/`.
+- **Purpose:** the country mask. A 0.25 degree cell is inside when at least half its area lies inside the border.
 
-**Choice inside 2a:** the methodology says "upper-level wind for the jet" without a level. 200 hPa is proposed because the subtropical jet core sits near it. 250 hPa is the common alternative. Both could be fetched for about 0.1 GB more.
+## Not in this list
 
-**Not in this list.** These are not named in the methodology and would need your decision:
-
-- the meridional wind;
-- geopotential height;
-- humidity or moisture transport for the Red Sea trough.
-
-## Not covered here
-
-The C3S downloads are a separate list, for phase 7:
-
-- the ECMWF March and April starts;
-- the ECMWF SST with ensemble members;
-- other systems for the skill screening.
-
-## What approval means
-
-Once approved, phase 3 starts with:
-
-1. writing the download scripts;
-2. fetching exactly the files above;
-3. checking each file, by size, period and variables;
-4. converting each to Zarr;
-5. reporting all of it in the phase 3 report.
+- The C3S downloads for phase 7.
+- Any variable not named in the methodology.

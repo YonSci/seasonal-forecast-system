@@ -10,7 +10,12 @@ ethiopia:
     east: 48.0
   resolution: 0.25                 # analysis grid, aligned with CHIRPS
   min_valid_fraction: 0.5          # a cell needs at least 13 of its 25 CHIRPS 0.05 degree cells
-  dry_mask:                        # used from phase 3; open decision: review after the first mask map
+  country_mask:                    # only cells inside the national border are modelled (decision 2026-12-22)
+    source: geoBoundaries gbOpen ADM0
+    iso3: ETH
+    min_area_fraction: 0.5         # a cell is inside when at least half its area is; Lake Tana stays outside (decision 2026-12-22)
+  dry_mask:                        # one mask per target (decision 2026-12-22); thresholds kept after review (decision 2026-12-23)
     season_min_mm: 50              # mean whole-season total below this: masked
     sub_season_min_mm: 25          # mean sub-season total below this: masked
-    mask_zero_lower_tercile: true  # masked where the lower tercile boundary is zero
+    mask_zero_lower_tercile: true  # masked where the lower tercile boundary is exactly zero (decision 2026-12-23)
+    period: [1981, 2026]           # computed once from these seasons, not refitted in cross-validation

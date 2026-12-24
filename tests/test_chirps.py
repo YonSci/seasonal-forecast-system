@@ -23,7 +23,8 @@ DOMAIN = config.Domain(
     east=33.5,
     resolution=0.25,
     min_valid_fraction=0.5,
-    dry_mask=config.DryMask(50, 25, True),
+    country_mask=config.CountryMask("test boundaries", "TST", 0.5),
+    dry_mask=config.DryMask(50, 25, True, (1981, 2026)),
 )
 WEST, NORTH, SIZE = 32.5, 4.0, 30
 

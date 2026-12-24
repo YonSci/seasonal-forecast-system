@@ -1,0 +1,11 @@
+{
+  "attributes": {
+    "title": "Sample country mask for tests",
+    "boundary": "geoBoundaries gbOpen ADM0, ETH",
+    "licence": "ODbL 1.0; derived from geoBoundaries (www.geoboundaries.org)",
+    "resolution_deg": 1.0,
+    "built_by": "python -m seasonal.data.sample"
+  },
+  "zarr_format": 3,
+  "node_type": "group"
+}

@@ -1,0 +1,377 @@
+"""Downloads of the approved list (docs/download_list.md) into <SEASONAL_DATA_DIR>/raw/.
+
+Run as ``python -m seasonal.data.download <dataset> --first YYYY-MM --last YYYY-MM``
+with dataset ``chirps``, ``ersst``, ``era5`` or ``boundaries``.
+
+- Each file is written under a temporary name and renamed only when complete;
+  its size is checked against the server's Content-Length.
+- A receipt per file (URL or request, bytes, SHA-256, server date, retrieval
+  time) is kept in ``receipts.json`` in the dataset's folder. A file that
+  matches its receipt is not downloaded again, so a run can be repeated after
+  an interruption.
+- Nothing is written outside ``<SEASONAL_DATA_DIR>/raw/``.
+"""
+
+from __future__ import annotations
+
+import argparse
+import concurrent.futures
+import datetime as dt
+import hashlib
+import json
+import threading
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+from seasonal import config
+
+USER_AGENT = "seasonal-forecast-client"
+CHIRPS_URL = "https://data.chc.ucsb.edu/products/CHIRPS/v3.0/monthly/africa/tifs/chirps-v3.0.{y}.{m}.tif"
+ERSST_URL = "https://www.ncei.noaa.gov/pub/data/cmb/ersst/v5/netcdf/ersst.v5.{y}{m}.nc"
+GEOBOUNDARIES_API = "https://www.geoboundaries.org/api/current/gbOpen/{iso3}/{adm}/"
+ERA5_DATASETS = {
+    "pl": (
+        "reanalysis-era5-pressure-levels-monthly-means",
+        "u_component_of_wind",
+        ["200", "850"],
+    ),
+    "sl": (
+        "reanalysis-era5-single-levels-monthly-means",
+        "mean_sea_level_pressure",
+        None,
+    ),
+}
+
+
+def raw_dir(data_dir: Path | None = None) -> Path:
+    return (data_dir or config.data_dir()) / "raw"
+
+
+def month_range(first: str, last: str) -> list[tuple[str, str]]:
+    """(year, month) strings from first to last, both 'YYYY-MM', inclusive."""
+    y, m = (int(v) for v in first.split("-"))
+    y1, m1 = (int(v) for v in last.split("-"))
+    if (y, m) > (y1, m1):
+        raise ValueError(f"First month {first} is after last month {last}.")
+    out = []
+    while (y, m) <= (y1, m1):
+        out.append((f"{y:04d}", f"{m:02d}"))
+        y, m = (y + 1, 1) if m == 12 else (y, m + 1)
+    return out
+
+
+def sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+class Receipts:
+    """receipts.json of one dataset folder, safe to update from several threads."""
+
+    def __init__(self, folder: Path):
+        self.path = folder / "receipts.json"
+        self.lock = threading.Lock()
+        self.items: dict[str, dict] = (
+            json.loads(self.path.read_text()) if self.path.exists() else {}
+        )
+
+    def matches(self, dest: Path) -> bool:
+        rec = self.items.get(dest.name)
+        return (
+            bool(rec)
+            and dest.exists()
+            and dest.stat().st_size == rec["bytes"]
+            and sha256(dest) == rec["sha256"]
+        )
+
+    def add(self, dest: Path, receipt: dict) -> None:
+        with self.lock:
+            if self.path.exists():
+                self.items = {**json.loads(self.path.read_text()), **self.items}
+            self.items[dest.name] = receipt
+            tmp = self.path.with_suffix(".json.part")
+            tmp.write_text(json.dumps(dict(sorted(self.items.items())), indent=1))
+            # On Windows a scanner can hold the file for a moment; retry before failing.
+            for attempt in range(10):
+                try:
+                    tmp.replace(self.path)
+                    break
+                except PermissionError:
+                    if attempt == 9:
+                        raise
+                    time.sleep(0.5)
+
+
+def _now() -> str:
+    return dt.datetime.now(dt.UTC).isoformat(timespec="seconds")
+
+
+RATE_LIMIT_TRIES = 6
+
+
+def _open_politely(request: urllib.request.Request):
+    """urlopen that waits and tries again when the server answers 429 Too Many Requests."""
+    for attempt in range(RATE_LIMIT_TRIES):
+        try:
+            return urllib.request.urlopen(request, timeout=120)
+        except urllib.error.HTTPError as e:
+            if e.code != 429 or attempt == RATE_LIMIT_TRIES - 1:
+                raise
+            retry_after = e.headers.get("Retry-After", "")
+            wait = int(retry_after) if retry_after.isdigit() else 15 * 2**attempt
+            time.sleep(min(wait, 300))
+    raise AssertionError("unreachable")
+
+
+def fetch(url: str, dest: Path, receipts: Receipts) -> str:
+    """Download url to dest unless dest matches its receipt; returns what happened."""
+    if receipts.matches(dest):
+        return "kept"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    part = dest.with_name(dest.name + ".part")
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    with (
+        _open_politely(request) as response,
+        part.open("wb") as out,
+    ):
+        expected = response.headers.get("Content-Length")
+        last_modified = response.headers.get("Last-Modified")
+        while block := response.read(1 << 20):
+            out.write(block)
+    size = part.stat().st_size
+    if expected is not None and size != int(expected):
+        part.unlink()
+        raise OSError(f"{url}: got {size} bytes, server said {expected}")
+    part.replace(dest)
+    receipts.add(
+        dest,
+        {
+            "url": url,
+            "bytes": size,
+            "sha256": sha256(dest),
+            "http_last_modified": last_modified,
+            "retrieved_utc": _now(),
+        },
+    )
+    return "downloaded"
+
+
+def _run(
+    jobs: list[tuple[str, Path]], receipts: Receipts, workers: int
+) -> dict[str, int]:
+    counts = {"downloaded": 0, "kept": 0, "failed": 0}
+    with concurrent.futures.ThreadPoolExecutor(workers) as pool:
+        futures = {
+            pool.submit(fetch, url, dest, receipts): (url, dest) for url, dest in jobs
+        }
+        for future in concurrent.futures.as_completed(futures):
+            url, _ = futures[future]
+            try:
+                counts[future.result()] += 1
+            except (OSError, urllib.error.URLError) as e:
+                counts["failed"] += 1
+                print(f"FAILED {url}: {e}")
+    return counts
+
+
+def download_chirps(
+    first: str, last: str, data_dir: Path | None = None, workers: int = 4
+) -> dict[str, int]:
+    folder = raw_dir(data_dir) / "chirps_v3" / "africa_monthly"
+    jobs = [
+        (CHIRPS_URL.format(y=y, m=m), folder / f"chirps-v3.0.{y}.{m}.tif")
+        for y, m in month_range(first, last)
+    ]
+    return _run(jobs, Receipts(folder), workers)
+
+
+def download_ersst(
+    first: str, last: str, data_dir: Path | None = None, workers: int = 4
+) -> dict[str, int]:
+    folder = raw_dir(data_dir) / "ersst_v5"
+    jobs = [
+        (ERSST_URL.format(y=y, m=m), folder / f"ersst.v5.{y}{m}.nc")
+        for y, m in month_range(first, last)
+    ]
+    return _run(jobs, Receipts(folder), workers)
+
+
+def download_boundaries(
+    iso3: str, adm: str = "ADM0", data_dir: Path | None = None
+) -> dict[str, int]:
+    folder = raw_dir(data_dir) / "boundaries"
+    folder.mkdir(parents=True, exist_ok=True)
+    api = GEOBOUNDARIES_API.format(iso3=iso3, adm=adm)
+    request = urllib.request.Request(api, headers={"User-Agent": USER_AGENT})
+    with urllib.request.urlopen(request, timeout=60) as response:
+        meta = json.loads(response.read())
+    (folder / f"geoBoundaries-{iso3}-{adm}.metadata.json").write_text(
+        json.dumps(meta, indent=1)
+    )
+    receipts = Receipts(folder)
+    return _run(
+        [(meta["gjDownloadURL"], folder / f"geoBoundaries-{iso3}-{adm}.geojson")],
+        receipts,
+        1,
+    )
+
+
+def era5_request(
+    kind: str, years: list[str], months: list[str], area: dict
+) -> tuple[str, dict]:
+    """The Climate Data Store dataset name and request for the given months of each year."""
+    dataset, variable, levels = ERA5_DATASETS[kind]
+    request = {
+        "product_type": ["monthly_averaged_reanalysis"],
+        "variable": [variable],
+        "year": years,
+        "month": months,
+        "time": ["00:00"],
+        "area": [area["north"], area["west"], area["south"], area["east"]],
+        "data_format": "grib",
+        "download_format": "unarchived",
+    }
+    if levels:
+        request["pressure_level"] = levels
+    return dataset, request
+
+
+def grib_messages(path: Path) -> int:
+    import eccodes
+
+    n = 0
+    with path.open("rb") as f:
+        while (gid := eccodes.codes_grib_new_from_file(f)) is not None:
+            eccodes.codes_release(gid)
+            n += 1
+    return n
+
+
+def _era5_one(
+    kind: str,
+    years: list[str],
+    months: list[str],
+    area: dict,
+    dest: Path,
+    receipts: Receipts,
+) -> str:
+    if receipts.matches(dest):
+        return "kept"
+    import cdsapi
+
+    dataset, request = era5_request(kind, years, months, area)
+    part = dest.with_name(dest.name + ".part")
+    cdsapi.Client(quiet=True, progress=False).retrieve(dataset, request, str(part))
+    levels = ERA5_DATASETS[kind][2]
+    expected = len(years) * len(months) * (len(levels) if levels else 1)
+    found = grib_messages(part)
+    if found != expected:
+        part.unlink()
+        raise OSError(f"{dest.name}: {found} GRIB messages, expected {expected}")
+    part.replace(dest)
+    receipts.add(
+        dest,
+        {
+            "dataset": dataset,
+            "request": request,
+            "bytes": dest.stat().st_size,
+            "sha256": sha256(dest),
+            "grib_messages": found,
+            "retrieved_utc": _now(),
+        },
+    )
+    return "downloaded"
+
+
+def era5_groups(first: str, last: str) -> list[tuple[list[str], list[str]]]:
+    """Requests as (years, months): runs of whole years together, a partial year alone.
+
+    Few large requests, because the Climate Data Store queues every request and
+    allows only one queued request per dataset at a time.
+    """
+    by_year: dict[str, list[str]] = {}
+    for y, m in month_range(first, last):
+        by_year.setdefault(y, []).append(m)
+    whole = [f"{m:02d}" for m in range(1, 13)]
+    groups: list[tuple[list[str], list[str]]] = []
+    for year, months in by_year.items():
+        if months == whole and groups and groups[-1][1] == whole:
+            groups[-1][0].append(year)
+        else:
+            groups.append(([year], months))
+    return groups
+
+
+def era5_file_name(kind: str, years: list[str]) -> str:
+    span = years[0] if len(years) == 1 else f"{years[0]}-{years[-1]}"
+    return f"era5_{kind}_{span}.grib"
+
+
+def download_era5(
+    first: str,
+    last: str,
+    area: dict,
+    data_dir: Path | None = None,
+    kinds: tuple[str, ...] = tuple(ERA5_DATASETS),
+) -> dict[str, int]:
+    """One request at a time per dataset: the Climate Data Store refuses more."""
+    folder = raw_dir(data_dir) / "era5"
+    folder.mkdir(parents=True, exist_ok=True)
+    receipts = Receipts(folder)
+    counts = {"downloaded": 0, "kept": 0, "failed": 0}
+    for kind in kinds:
+        for years, months in era5_groups(first, last):
+            dest = folder / era5_file_name(kind, years)
+            try:
+                result = _era5_one(kind, years, months, area, dest, receipts)
+                counts[result] += 1
+                print(f"{result} {dest.name}", flush=True)
+            except Exception as e:  # noqa: BLE001 - one failed request must not stop the others
+                counts["failed"] += 1
+                print(f"FAILED {dest.name}: {type(e).__name__}: {e}", flush=True)
+    return counts
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("dataset", choices=["chirps", "ersst", "era5", "boundaries"])
+    parser.add_argument("--first", help="first month, YYYY-MM")
+    parser.add_argument("--last", help="last month, YYYY-MM")
+    parser.add_argument("--iso3", help="country code for boundaries, e.g. ETH")
+    parser.add_argument("--workers", type=int, default=4)
+    parser.add_argument(
+        "--kind",
+        action="append",
+        choices=list(ERA5_DATASETS),
+        help="ERA5 only: pl or sl",
+    )
+    args = parser.parse_args(argv)
+    config.load_env()
+    if args.dataset == "boundaries":
+        if not args.iso3:
+            parser.error("boundaries needs --iso3")
+        counts = download_boundaries(args.iso3)
+    else:
+        if not (args.first and args.last):
+            parser.error(f"{args.dataset} needs --first and --last")
+        if args.dataset == "chirps":
+            counts = download_chirps(args.first, args.last, workers=args.workers)
+        elif args.dataset == "ersst":
+            counts = download_ersst(args.first, args.last, workers=args.workers)
+        else:
+            area = config.predictor_settings()["fields"]["era5_area"]
+            counts = download_era5(
+                args.first, args.last, area, kinds=tuple(args.kind or ERA5_DATASETS)
+            )
+    print(f"{args.dataset}: {counts}")
+    if counts["failed"]:
+        raise SystemExit(1)
+
+
+if __name__ == "__main__":
+    main()

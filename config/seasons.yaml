@@ -8,6 +8,7 @@ belg:
     FM: [2, 3]                       # February to March
     AM: [4, 5]                       # April to May
   start_months: [1, 2, 3, 4, 5]      # forecast issues, January to May
-  record_start_year: 1993            # first year of every record (decision 2026-12-22)
-  hindcast_period: [1993, 2016]      # C3S calibration; later years are real-time
+  record_start_year: 1981            # first season of the statistical model (decision 2026-12-22)
+  hindcast_period: [1993, 2016]      # C3S hindcast and common comparison period; later years are real-time
+  tercile_reference_period: [1991, 2020]  # categories of the published forecast; inside CV: all training years
   c3s_variables: [rainfall, sst]     # needed from each C3S system

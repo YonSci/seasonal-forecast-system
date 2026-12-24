@@ -20,6 +20,7 @@ SEASON = config.Season(
     start_months=(1, 2),
     record_start_year=1993,
     hindcast_period=(1993, 1994),
+    tercile_reference_period=(1993, 1994),
     c3s_variables=("rainfall", "sst"),
 )
 

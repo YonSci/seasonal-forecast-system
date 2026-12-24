@@ -36,15 +36,17 @@ def test_belg_entry_matches_methodology():
     assert belg.months == (2, 3, 4, 5)
     assert belg.sub_seasons == {"FM": (2, 3), "AM": (4, 5)}
     assert belg.start_months == (1, 2, 3, 4, 5)
-    assert belg.record_start_year == 1993
+    assert belg.record_start_year == 1981
     assert belg.hindcast_period == (1993, 2016)
+    assert belg.tercile_reference_period == (1991, 2020)
     assert belg.c3s_variables == ("rainfall", "sst")
 
 
 def test_sub_season_outside_season_is_rejected(tmp_path):
     (tmp_path / "seasons.yaml").write_text(
         "bad:\n  name: Bad\n  months: [2, 3]\n  sub_seasons: {X: [4]}\n  start_months: [1]\n"
-        "  record_start_year: 1993\n  hindcast_period: [1993, 2016]\n  c3s_variables: [rainfall]\n",
+        "  record_start_year: 1993\n  hindcast_period: [1993, 2016]\n"
+        "  tercile_reference_period: [1991, 2020]\n  c3s_variables: [rainfall]\n",
         encoding="utf-8",
     )
     with pytest.raises(config.ConfigError, match="sub-season X"):

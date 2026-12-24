@@ -8,7 +8,7 @@ The forecast is a gridded map of Belg (February to May) rainfall over the whole 
 
 - **Output:** rainfall anomaly maps and tercile probability maps (below, near and above normal) on a 0.25 degree grid aligned with CHIRPS.
 - **Approach:** an EOF-based statistical model first, then calibrated C3S dynamical forecasts, then a hybrid of the two.
-- **Principle:** simple models first. The observed record holds about 34 seasons, so complex models overfit easily. Every later model has to beat the EOF baseline in cross-validation to be kept.
+- **Principle:** simple models first. The observed record holds about 46 seasons, so complex models overfit easily. Every later model has to beat the EOF baseline in cross-validation to be kept.
 - **Users:** climate experts and extension workers. The map page carries the full probability and skill maps; the landing page and the summaries say the same in plain language.
 
 ## Scope beyond Belg and Ethiopia
@@ -31,7 +31,7 @@ Belg over Ethiopia is the first season and the first country, not the limit of t
 
 ## Domain and season split
 
-Ethiopia is one model domain on a 0.25 degree grid aligned with CHIRPS. No regional boundaries are drawn.
+Ethiopia is one model domain on a 0.25 degree grid aligned with CHIRPS. No regional boundaries are drawn. Only the grid cells inside the national border of Ethiopia are modelled (decision of 2026-12-22); cells of neighbouring countries in the bounding box are left out. The border is the geoBoundaries ADM0 boundary of Ethiopia (gbOpen), and a cell counts as inside when at least half of its area lies inside the border. Lake Tana, which the border polygon leaves out as a hole, stays outside (decision of 2026-12-22).
 
 Two rainfall regimes sit inside the domain, and different systems drive them. The model is given the predictors of both and keeps enough EOF patterns for the data to separate them.
 
@@ -40,7 +40,7 @@ Two rainfall regimes sit inside the domain, and different systems drive them. Th
 | South and southeast | Borena, Somali region | Moves with the East African long rains; driven by the tropical Indo-Pacific and the Walker circulation |
 | Northeast | Wollo, North Shewa, southern Tigray | Driven by mid-latitude systems: the subtropical jet, troughs and the Red Sea trough |
 
-The regimes are used for reading the results and for reporting skill, not for fitting separate models. A grid cell is masked and shown as outside the Belg season when its mean CHIRPS rainfall is below 50 millimetres for the whole season, or below 25 millimetres for a sub-season. It is also masked when its lower tercile boundary is zero, because terciles have no meaning where one year in three is dry. The mask should fall mainly on the northwest and the western lowlands; if it cuts into the south or the northeast, the threshold is too high. The values are read from configuration.
+The regimes are used for reading the results and for reporting skill, not for fitting separate models. A grid cell is masked and shown as outside the Belg season when its mean CHIRPS rainfall is below 50 millimetres for the whole season, or below 25 millimetres for a sub-season. It is also masked when its lower tercile boundary is zero, because terciles have no meaning where one year in three is dry. Each of the three targets has its own mask (decision of 2026-12-22): the whole season is masked where its mean is below 50 millimetres or its own lower tercile is zero, and each sub-season where its mean is below 25 millimetres or its own lower tercile is zero. A cell left out of one sub-season can still be forecast for the whole season and the other sub-season. The mask should fall mainly on the northwest and the western lowlands; if it cuts into the south or the northeast, the threshold is too high. The thresholds of 50 and 25 millimetres were reviewed on the first mask map and kept (decision of 2026-12-23), including for February to March, where 142 of the 318 masked cells lie in the southeast, which is dry in those two months. "Zero" means exactly zero: a small positive lower tercile is not masked (decision of 2026-12-23). The values are read from configuration. The dry-cell mask is computed once from the full record, 1981 to 2026, and is part of the forecast area: it is not refitted inside the cross-validation loop.
 
 Three targets are forecast. The whole season, February to May, is the headline: it is what other centres issue, so it is the one that can be compared with ICPAC and the Ethiopian Meteorological Institute. The two sub-seasons, February to March and April to May, give the timing, because the predictors change within the season. The three are fitted separately. Tercile categories do not add up, so the whole-season forecast is never derived from the two sub-season categories, and the three may not agree exactly.
 
@@ -56,21 +56,22 @@ CHIRPS is the observed rainfall and the C3S seasonal systems are the dynamical m
 
 | Role | Dataset | Variables | Period used |
 | --- | --- | --- | --- |
-| Observed rainfall (predictand) | CHIRPS v3.0 | Monthly rainfall, summed to whole-season and sub-season totals | 1993 to 2026 |
+| Observed rainfall (predictand) | CHIRPS v3.0 | Monthly rainfall, summed to whole-season and sub-season totals | 1981 to 2026 |
 | Dynamical forecasts | C3S multi-system seasonal forecasts, Climate Data Store | Rainfall and SST, all ensemble members | Hindcast 1993 to 2016 |
-| Observed SST predictors | NOAA ERSST or OISST | Monthly SST fields and indices | 1993 to 2026 |
+| Observed SST predictors | NOAA ERSST v5 | Monthly SST fields and indices | December 1980 to 2026 |
 | Forecast SST predictors | ECMWF seasonal system, through C3S | Forecast SST for the target sub-season | Hindcast 1993 to 2016 |
-| Atmospheric predictors | ERA5 | 850 hPa zonal wind, upper-level wind for the jet, sea level pressure | 1993 to 2026 |
+| Atmospheric predictors | ERA5 | 850 hPa zonal wind, 200 hPa zonal wind for the jet, sea level pressure | December 1980 to 2026 |
 | Independent validation | ENACTS, Ethiopian Meteorological Institute | Gridded station-blended rainfall | As available |
 
-All fields are brought to one analysis grid of 0.25 degrees aligned with CHIRPS: CHIRPS is averaged up to it and the C3S fields are interpolated down to it.
+The rainfall fields are brought to one analysis grid of 0.25 degrees aligned with CHIRPS: CHIRPS is averaged up to it and the C3S rainfall is interpolated down to it. The SST and ERA5 predictor fields stay on their own grids; only area means are taken from them, as set out under Predictors.
 
 Two training periods follow from these records.
 
-- **Statistical model:** 1993 to 2026, the same start as the C3S hindcasts, about 34 seasons.
+- **Statistical model:** 1981 to 2026, the full CHIRPS v3.0 record, about 46 seasons. Its predictors start in December 1980, because the January issue for the 1981 season uses December predictors.
 - **Dynamical calibration:** 1993 to 2016, the common C3S hindcast period, 24 seasons. This is short, so the calibration is kept simple.
+- **Common period for the C3S comparison:** 1993 to 2016. The skill of the statistical model is reported for 1981 to 2026 and also for the 1993 to 2016 subset, so that it can be compared with the calibrated C3S forecasts and the hybrid.
 
-Decision of 2026-12-22: every record starts in 1993, the observed rainfall and the observed predictors included, because most C3S systems start their hindcasts in 1993. The statistical model, the calibration and the hybrid then share one starting year. The earlier plan started the statistical model in 1981; the cost of the change is about 12 fewer seasons for it.
+Decision of 2026-12-22, replacing an earlier one of the same day that started every record in 1993: the statistical model is trained on 1981 to 2026. 1993 is only the start of the C3S hindcasts, and the statistical model does not use C3S.
 
 Decision of 2026-12-22: the observed rainfall is CHIRPS v3.0, the monthly 0.05 degree Africa product, averaged up to the 0.25 degree analysis grid. CHIRPS v2.0 is not used.
 
@@ -85,15 +86,37 @@ All predictors go into one pool for the whole domain. Those of the western Pacif
 
 | Type | Predictor | Mainly informs | Role | Source |
 | --- | --- | --- | --- | --- |
-| Ocean | Western Pacific SST gradient (west minus central Pacific) | South and southeast | Main predictor there, strongest for drought | ERSST or OISST |
-| Ocean | Western Indian Ocean SST | South and southeast | Moderate signal | ERSST or OISST |
-| Ocean | Niño 3.4 | Northeast; weak in the south | Strongest in February to March | ERSST or OISST |
-| Ocean | Indian Ocean Dipole | South and southeast | Weak in this season; low priority | ERSST or OISST |
-| Ocean | Mediterranean SST | Northeast | Linked to mid-latitude systems | ERSST or OISST |
+| Ocean | Western Pacific SST gradient (west minus central Pacific) | South and southeast | Main predictor there, strongest for drought | ERSST v5 |
+| Ocean | Western Indian Ocean SST | South and southeast | Moderate signal | ERSST v5 |
+| Ocean | Niño 3.4 | Northeast; weak in the south | Strongest in February to March | ERSST v5 |
+| Ocean | Indian Ocean Dipole | South and southeast | Weak in this season; low priority | ERSST v5 |
+| Ocean | Mediterranean SST | Northeast | Linked to mid-latitude systems | ERSST v5 |
 | Atmosphere | 850 hPa zonal wind over the equatorial Indian Ocean | South and southeast | Strength of the Walker circulation | ERA5 |
 | Atmosphere | Position of the subtropical westerly jet | Northeast | Steers mid-latitude troughs | ERA5 |
 | Atmosphere | Red Sea trough | Northeast | Brings moisture into the northeast | ERA5 |
 | Atmosphere | Strength of the Arabian High | Northeast | Sets the direction of moisture flow | ERA5 |
+| Ocean | Central Indian Ocean SST | South and southeast | Added 2026-12-22 | ERSST v5 |
+
+### Index definitions
+
+These definitions are fixed (decision of 2026-12-22). No box is adjusted after seeing skill. Each is marked in `config/predictors.yaml` as published, with its reference, or as a project definition.
+
+| Predictor | Definition | Status |
+| --- | --- | --- |
+| Niño 3.4 | Area-mean SST, 5°S to 5°N, 170°W to 120°W | Published: the standard Niño 3.4 region of NOAA |
+| Western Pacific SST gradient | Difference of area-mean SST, in degrees Celsius and not standardised (decision of 2026-12-23): the Niño 4 region (5°S to 5°N, 160°E to 150°W) minus the west Pacific box (0° to 10°N, 130°E to 150°E). Positive when the west Pacific is cooler than the central Pacific, which is El Niño-like | Published: Funk and Hoell (2013), Journal of Climate 26, 9545-9562 |
+| Western Indian Ocean SST | Area-mean SST, 10°S to 10°N, 50°E to 70°E | Project definition (the western box of the dipole mode index) |
+| Indian Ocean Dipole | Area-mean SST of 10°S to 10°N, 50°E to 70°E minus that of 10°S to 0°, 90°E to 110°E | Published: the dipole mode index of Saji et al. (1999) |
+| Central Indian Ocean SST | Area-mean SST, 0° to 15°S, 60°E to 90°E | Published: Funk et al. (2014) |
+| Mediterranean SST | Area-mean SST, 30°N to 45°N, 0° to 35°E. The box takes in 5 Black Sea cells of ERSST (42°N to 44°N, 30°E to 34°E); they stay in (decision of 2026-12-23) | Project definition |
+| 850 hPa zonal wind over the equatorial Indian Ocean | Area-mean 850 hPa zonal wind, 5°S to 5°N, 60°E to 90°E | Project definition |
+| Position of the subtropical westerly jet | The 200 hPa zonal wind is averaged over 20°E to 60°E first; the index is the latitude of its maximum between 15°N and 45°N | Project definition |
+| Red Sea trough | Area-mean sea level pressure, 15°N to 25°N, 35°E to 45°E | Project definition |
+| Strength of the Arabian High | Area-mean sea level pressure over the north Arabian Sea, 15°N to 25°N, 55°E to 70°E. A box over the high ground of Arabia is not used, because sea level pressure there is an extrapolation | Project definition |
+
+- Area means are weighted by the cosine of latitude. SST means use sea cells only.
+- The predictors are standardised inside the cross-validation loop, from the training years only.
+- The long-term trend is removed inside the cross-validation loop (decision of 2026-12-24): it is fitted on the training years only and removed from the training years and the held-out year alike, so the held-out year never shapes its own trend. The form of the trend and which series it applies to are still open (see Open decisions).
 
 The Madden-Julian Oscillation matters a great deal within the Belg season, mostly in the south. It is not predictable at seasonal lead, so it is used for sub-seasonal updates and not as a predictor in the seasonal model.
 
@@ -105,12 +128,12 @@ The models are built in four stages, and each stage is kept only if it beats the
 
 The rainfall field is reduced to a few spatial patterns, the patterns are predicted, and the map is rebuilt. This keeps the forecast spatially coherent.
 
-1. Compute whole-season and sub-season rainfall totals from CHIRPS and standardise the anomalies at each grid cell. Mask cells with negligible Belg rainfall.
+1. Compute whole-season and sub-season rainfall totals from CHIRPS, take the square root of each total, and standardise the anomalies of the square-root totals at each grid cell. Mask cells outside the country and cells with negligible Belg rainfall. The model is fitted on square-root rainfall throughout (decision of 2026-12-22), because a normal distribution on raw millimetres puts probability on negative rainfall in dry cells.
 2. Run an EOF analysis of the rainfall field over the whole domain, separately for each of the three targets.
 3. Keep the four to six leading principal components, enough to hold the patterns of both rainfall regimes. The number is chosen inside the cross-validation loop.
-4. Predict each principal component from the predictors of the month before each forecast issue, using ridge or lasso regression. Lasso drops the predictors that do not help a given component, so each pattern keeps the predictors of its own regime.
-5. Rebuild the rainfall anomaly map from the predicted components and the EOF patterns, then convert back to millimetres.
-6. Derive tercile probabilities from the cross-validated error spread at each grid cell.
+4. Predict each principal component from the predictors of the month before each forecast issue, using lasso regression (decision of 2026-12-22). Lasso drops the predictors that do not help a given component, so each pattern keeps the predictors of its own regime. The predictors are detrended and standardised, and the lasso strength is chosen, inside the leave-one-year-out loop. How often each predictor is selected across the folds is reported for each principal component.
+5. Rebuild the rainfall anomaly map from the predicted components and the EOF patterns, then convert back to square-root rainfall and to millimetres.
+6. Derive tercile probabilities from a normal distribution in square-root rainfall at each grid cell. Its centre is the forecast, and its width is the cross-validated error spread of the training years only: for a held-out year, that year's own error never enters the width. The tercile boundaries are transformed by the same square root. Inside cross-validation the boundaries come from all training years, the held-out year excluded. The published forecast uses a fixed reference period, 1991 to 2020, read from configuration, so that its categories are comparable with those of other centres.
 
 Canonical correlation analysis between the SST field and the rainfall field is run alongside as a second spatial benchmark.
 
@@ -212,9 +235,9 @@ After each season ends, every forecast that was issued is compared with what was
 
 Every step that looks at the data sits inside the cross-validation loop. Skill is inflated if predictor selection is done once on the full record.
 
-- **Design:** leave-one-year-out cross-validation. For each held-out year the standardisation, the EOF analysis, the predictor selection and the regularisation strength are recomputed from the remaining years.
+- **Design:** leave-one-year-out cross-validation. For each held-out year the trend removal, the standardisation, the EOF analysis, the predictor selection and the regularisation strength are recomputed from the remaining years.
 - **Benchmarks:** climatology first, then the EOF baseline for every later stage.
-- **Reporting:** skill maps for the three targets, with area averages for the whole country and for each rainfall regime.
+- **Reporting:** skill maps for the three targets, with area averages for the whole country and for each rainfall regime. The statistical model is scored over 1981 to 2026 and also over the 1993 to 2016 subset, the common period with C3S.
 - **Independent check:** repeat the scores against ENACTS where it is available.
 
 | Forecast type | Metric | What it shows |
@@ -229,7 +252,7 @@ Every step that looks at the data sits inside the cross-validation loop. Skill i
 
 The statistical baseline is finished and scored before any dynamical data is brought in.
 
-1. Define the domain and the dry-cell mask on the 0.25 degree grid, and build the CHIRPS whole-season, February to March and April to May rainfall fields for 1993 to 2026.
+1. Define the domain and the dry-cell mask on the 0.25 degree grid, and build the CHIRPS whole-season, February to March and April to May rainfall fields for 1981 to 2026.
 2. Build the predictor indices and fields from NOAA SST and ERA5 for the same years.
 3. Fit and cross-validate the EOF baseline for the three targets. Record the skill maps.
 4. Download the C3S hindcasts for 1993 to 2016. Screen each system and calibrate the ones retained.
@@ -383,14 +406,14 @@ The explanatory sections are written for a reader who is not a climate scientist
 
 | Source | What is used |
 | --- | --- |
-| CHIRPS | Observed rainfall since 1993 |
+| CHIRPS | Observed rainfall since 1981 |
 | C3S, the Copernicus Climate Change Service | Seasonal forecasts of rainfall and ocean temperature from international climate models |
 | NOAA | Observed ocean surface temperatures |
 | ERA5 | Observed winds and air pressure |
 
 **Method in brief, draft text**
 
-1. We learn from the past. More than 30 years of rainfall records are compared with ocean temperatures and winds in the month before each forecast.
+1. We learn from the past. More than 40 years of rainfall records are compared with ocean temperatures and winds in the month before each forecast.
 2. We add forecasts from international climate models and correct them against the rainfall that was actually observed.
 3. We combine the two and give the result as the chance of a drier, normal or wetter season, and we show where the forecast should not be relied on.
 
@@ -560,7 +583,7 @@ Most prerequisites are already in place.
 The existing data is used where it is.
 
 - It is not copied into the repository. Its folders are given through environment variables and are treated as read-only.
-- The inventory checks that CHIRPS is complete from 1993, and lists which C3S systems, start months, hindcast years and ensemble members are present. Start months January to May over 1993 to 2016 are required.
+- The inventory checks that CHIRPS is complete from 1981, and lists which C3S systems, start months, hindcast years and ensemble members are present. Start months January to May over 1993 to 2016 are required.
 - The laptop data serves development and the hindcast. The scheduled pipeline cannot see the laptop, so the prepared Zarr stores are uploaded to R2 once, and after that only the new month is downloaded.
 - A small test dataset, a few years on a coarsened grid, is kept in the repository so the tests run quickly.
 
@@ -578,13 +601,19 @@ The system is built end to end for one target first, and it shows its skill hone
 
 These points are not yet fixed and change the details above.
 
-- [ ] Observed SST product: ERSST for the longer record or OISST for the finer grid.
+- [x] Observed SST product: ERSST v5 (decided 2026-12-22).
+- [x] Level of the upper-level jet wind: 200 hPa (decided 2026-12-22).
 - [ ] Which C3S systems to download for the skill screening.
-- [ ] Reference period for the tercile categories.
+- [x] Reference period for the tercile categories: all training years inside cross-validation; a fixed 1991 to 2020 for the published forecast (decided 2026-12-22).
 - [ ] Access to ENACTS from the Ethiopian Meteorological Institute.
 - [ ] Whether to run the U-Net stage at all.
 - [ ] Pooling units for the calibration: neighbouring grid cells or climate zones.
-- [ ] Whether the mask thresholds of 50 and 25 millimetres need adjusting, once the first mask map has been reviewed.
+- [x] Mask thresholds: 50 and 25 millimetres kept after review of the first mask map, including the February to March cells in the southeast; a zero lower tercile means exactly zero (decided 2026-12-23).
+- [x] National boundary for the country mask of the model: geoBoundaries ADM0 (gbOpen), a cell inside when at least half its area is (decided 2026-12-22). Lake Tana stays outside, as the polygon has it (decided 2026-12-22).
+- [x] Dry-cell mask: one mask per target, each from its own mean and lower tercile (decided 2026-12-22).
+- [x] Western Pacific SST gradient: the plain difference of the two box means, not standardised; Mediterranean SST box: the Black Sea cells stay in (decided 2026-12-23).
+- [x] Trend in the statistical model: removed inside the cross-validation loop, fitted on the training years only (decided 2026-12-24).
+- [ ] Trend details for the statistical model: the form of the trend (for example a straight line in time), and whether it is removed from all ten predictors or the SST predictors only, and from the rainfall as well.
 - [ ] Administrative boundary dataset for the zone-level bulletins, and the land-cover product for the rangeland mask.
 - [ ] Satellite NDVI product for the pasture outlook.
 - [ ] Access to the water point level records for verification.

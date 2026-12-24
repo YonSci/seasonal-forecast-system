@@ -1,0 +1,130 @@
+# Predictor definitions and the predictor pool per season and country.
+#
+# The definitions are fixed (decision of 2026-12-22). Do not adjust any box
+# after seeing skill. Each one is marked "published" with its reference, or
+# "project definition".
+#
+# Boxes: south/north in degrees north, west/east in degrees east, signed
+# (150 W is -150). A box whose west edge is greater than its east edge crosses
+# the date line. Area means are weighted by the cosine of latitude; SST means
+# use sea cells only. Cells count when their centre lies inside the box, edges
+# included. Predictors are standardised inside the cross-validation loop.
+
+fields:
+  ersst:
+    dataset: NOAA ERSST v5, monthly, 2 degree
+    variable: sst
+  era5_u:
+    dataset: ERA5 monthly averaged reanalysis, pressure levels
+    variable: u
+  era5_msl:
+    dataset: ERA5 monthly averaged reanalysis, single levels
+    variable: msl
+  era5_area: {north: 50, west: -20, south: -30, east: 110}   # download area; holds every ERA5 box
+
+predictors:
+  nino34:
+    name: Nino 3.4
+    status: published
+    reference: Standard Nino 3.4 region of NOAA
+    kind: box_mean
+    field: ersst
+    box: {south: -5, north: 5, west: -170, east: -120}
+    units: degC
+
+  wpg:
+    name: Western Pacific SST gradient
+    status: published
+    reference: Funk and Hoell (2013), Journal of Climate 26, 9545-9562, doi:10.1175/JCLI-D-12-00344.1
+    kind: box_difference
+    field: ersst
+    first: {south: -5, north: 5, west: 160, east: -150}     # Nino 4
+    second: {south: 0, north: 10, west: 130, east: 150}     # west Pacific
+    sign: >-
+      first minus second: Nino 4 minus west Pacific. Positive when the west
+      Pacific is cooler than the central Pacific (El Nino-like). The
+      index is the plain difference in degC, not standardised (decision
+      2026-12-23); like every predictor it is standardised inside the
+      cross-validation loop before the regression.
+    units: degC
+
+  wio:
+    name: Western Indian Ocean SST
+    status: project definition
+    reference: The western box of the dipole mode index
+    kind: box_mean
+    field: ersst
+    box: {south: -10, north: 10, west: 50, east: 70}
+    units: degC
+
+  iod:
+    name: Indian Ocean Dipole
+    status: published
+    reference: Dipole mode index, Saji et al. (1999), Nature 401, 360-363
+    kind: box_difference
+    field: ersst
+    first: {south: -10, north: 10, west: 50, east: 70}
+    second: {south: -10, north: 0, west: 90, east: 110}
+    sign: first minus second (west minus east)
+    units: degC
+
+  cio:
+    name: Central Indian Ocean SST
+    status: published
+    reference: Funk et al. (2014)
+    kind: box_mean
+    field: ersst
+    box: {south: -15, north: 0, west: 60, east: 90}
+    units: degC
+
+  mediterranean:
+    name: Mediterranean SST
+    status: project definition
+    kind: box_mean
+    field: ersst
+    box: {south: 30, north: 45, west: 0, east: 35}   # takes in 5 Black Sea cells of ERSST; they stay in (decision 2026-12-23)
+    units: degC
+
+  u850_indian:
+    name: 850 hPa zonal wind over the equatorial Indian Ocean
+    status: project definition
+    kind: box_mean
+    field: era5_u
+    level: 850
+    box: {south: -5, north: 5, west: 60, east: 90}
+    units: m s-1
+
+  jet_latitude:
+    name: Position of the subtropical westerly jet
+    status: project definition
+    kind: max_latitude
+    field: era5_u
+    level: 200
+    lon_band: {west: 20, east: 60}       # zonal wind averaged over this band first
+    lat_range: {south: 15, north: 45}    # then the latitude of its maximum
+    units: degrees_north
+
+  red_sea_trough:
+    name: Red Sea trough
+    status: project definition
+    kind: box_mean
+    field: era5_msl
+    box: {south: 15, north: 25, west: 35, east: 45}
+    units: Pa
+
+  arabian_high:
+    name: Strength of the Arabian High (north Arabian Sea)
+    status: project definition
+    note: Not over the high ground of Arabia, where sea level pressure is an extrapolation
+    kind: box_mean
+    field: era5_msl
+    box: {south: 15, north: 25, west: 55, east: 70}
+    units: Pa
+
+# Predictor pool per season and country, and how far before the issue the
+# predictors are taken (1 = the month before each forecast issue).
+pools:
+  belg:
+    ethiopia:
+      lag_months: 1
+      predictors: [nino34, wpg, wio, iod, cio, mediterranean, u850_indian, jet_latitude, red_sea_trough, arabian_high]

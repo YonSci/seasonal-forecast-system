@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import yaml
-from dotenv import load_dotenv
+from dotenv import dotenv_values
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CONFIG_DIR = REPO_ROOT / "config"
@@ -26,8 +26,14 @@ class ConfigError(RuntimeError):
 
 
 def load_env(env_file: Path | None = None) -> None:
-    """Load variables from .env into the environment; existing values win."""
-    load_dotenv(env_file or REPO_ROOT / ".env", override=False)
+    """Load variables from .env into the environment; existing values win.
+
+    Empty values are skipped, so that an empty CDSAPI_URL in .env does not hide
+    the credentials in ~/.cdsapirc.
+    """
+    for key, value in dotenv_values(env_file or REPO_ROOT / ".env").items():
+        if value and key not in os.environ:
+            os.environ[key] = value
 
 
 def data_folders(variable: str) -> list[Path]:
@@ -59,6 +65,7 @@ class Season:
     start_months: tuple[int, ...]
     record_start_year: int
     hindcast_period: tuple[int, int]
+    tercile_reference_period: tuple[int, int]
     c3s_variables: tuple[str, ...]
 
 
@@ -87,6 +94,10 @@ def _season(key: str, entry: dict) -> Season:
             hindcast_period=(
                 int(entry["hindcast_period"][0]),
                 int(entry["hindcast_period"][1]),
+            ),
+            tercile_reference_period=(
+                int(entry["tercile_reference_period"][0]),
+                int(entry["tercile_reference_period"][1]),
             ),
             c3s_variables=tuple(str(v) for v in entry["c3s_variables"]),
         )
@@ -120,6 +131,14 @@ class DryMask:
     season_min_mm: float
     sub_season_min_mm: float
     mask_zero_lower_tercile: bool
+    period: tuple[int, int]  # seasons the mask is computed from, once, both inclusive
+
+
+@dataclass(frozen=True)
+class CountryMask:
+    source: str
+    iso3: str
+    min_area_fraction: float
 
 
 @dataclass(frozen=True)
@@ -132,6 +151,7 @@ class Domain:
     east: float
     resolution: float
     min_valid_fraction: float
+    country_mask: CountryMask
     dry_mask: DryMask
 
 
@@ -141,7 +161,7 @@ def _on_lines(value: float, step: float) -> bool:
 
 def _domain(key: str, entry: dict) -> Domain:
     try:
-        b, m = entry["bounds"], entry["dry_mask"]
+        b, m, c = entry["bounds"], entry["dry_mask"], entry["country_mask"]
         domain = Domain(
             key=key,
             name=str(entry["name"]),
@@ -151,13 +171,19 @@ def _domain(key: str, entry: dict) -> Domain:
             east=float(b["east"]),
             resolution=float(entry["resolution"]),
             min_valid_fraction=float(entry["min_valid_fraction"]),
+            country_mask=CountryMask(
+                source=str(c["source"]),
+                iso3=str(c["iso3"]),
+                min_area_fraction=float(c["min_area_fraction"]),
+            ),
             dry_mask=DryMask(
                 season_min_mm=float(m["season_min_mm"]),
                 sub_season_min_mm=float(m["sub_season_min_mm"]),
                 mask_zero_lower_tercile=bool(m["mask_zero_lower_tercile"]),
+                period=(int(m["period"][0]), int(m["period"][1])),
             ),
         )
-    except (KeyError, TypeError, ValueError) as e:
+    except (KeyError, TypeError, ValueError, IndexError) as e:
         raise ConfigError(
             f"Domain '{key}' in domains.yaml is incomplete or invalid: {e!r}"
         ) from e
@@ -191,3 +217,40 @@ def domain(key: str, config_dir: Path | None = None) -> Domain:
     if key not in known:
         raise ConfigError(f"Unknown domain '{key}'. Known: {', '.join(sorted(known))}.")
     return known[key]
+
+
+def predictor_settings(config_dir: Path | None = None) -> dict:
+    """The contents of predictors.yaml: fields, predictor definitions and pools."""
+    content = _read_yaml("predictors.yaml", config_dir)
+    for key in ("fields", "predictors", "pools"):
+        if key not in content:
+            raise ConfigError(f"predictors.yaml has no '{key}' section.")
+    for key, entry in content["predictors"].items():
+        status = entry.get("status")
+        if status not in ("published", "project definition"):
+            raise ConfigError(
+                f"Predictor '{key}': status must be 'published' or 'project definition'."
+            )
+        if status == "published" and not entry.get("reference"):
+            raise ConfigError(
+                f"Predictor '{key}' is marked published but has no reference."
+            )
+    for season, countries in content["pools"].items():
+        for country, pool in countries.items():
+            unknown = set(pool["predictors"]) - set(content["predictors"])
+            if unknown:
+                raise ConfigError(
+                    f"Pool {season}/{country} names unknown predictors: {sorted(unknown)}"
+                )
+    return content
+
+
+def predictor_pool(season: str, domain: str, config_dir: Path | None = None) -> dict:
+    """The predictor pool of one season and country: lag_months and predictor keys."""
+    pools = predictor_settings(config_dir)["pools"]
+    try:
+        return pools[season][domain]
+    except KeyError as e:
+        raise ConfigError(
+            f"No predictor pool for season '{season}' and country '{domain}'."
+        ) from e
