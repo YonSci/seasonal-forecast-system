@@ -163,7 +163,7 @@ Answered on 2026-12-23: the 5 Black Sea cells stay in the Mediterranean box; WPG
 1. **The second held-out year** for the part B map: to be asked when part B reaches that step.
 Answered on 2026-12-24: the trend is removed inside the cross-validation loop, fitted on the training years only (written into the methodology: Predictors, Stage 1 step 4, Validation design, Open decisions). Nothing in part A changes: the stored indices are not detrended.
 
-2. **Trend details, needed before part B.** The form of the trend (for example a straight line in time), and whether it is removed from all ten predictors or the SST predictors only, and from the rainfall as well. Listed as open in the methodology.
+Answered on 2026-12-24: the trend is a straight line in time, removed from the six SST predictors only (WPG and IOD count as SST predictors); the wind and pressure predictors and the rainfall are not detrended. In the methodology under Predictors and Open decisions.
 
 ## 6. Not done
 

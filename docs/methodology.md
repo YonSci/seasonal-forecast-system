@@ -116,7 +116,7 @@ These definitions are fixed (decision of 2026-12-22). No box is adjusted after s
 
 - Area means are weighted by the cosine of latitude. SST means use sea cells only.
 - The predictors are standardised inside the cross-validation loop, from the training years only.
-- The long-term trend is removed inside the cross-validation loop (decision of 2026-12-24): it is fitted on the training years only and removed from the training years and the held-out year alike, so the held-out year never shapes its own trend. The form of the trend and which series it applies to are still open (see Open decisions).
+- The long-term trend is removed inside the cross-validation loop (decision of 2026-12-24): it is fitted on the training years only and removed from the training years and the held-out year alike, so the held-out year never shapes its own trend. The trend is a straight line in time, fitted by least squares, and it is removed from the six SST predictors only: Niño 3.4, the western Pacific gradient, the western and central Indian Ocean, the Indian Ocean Dipole and the Mediterranean (decision of 2026-12-24). The wind and pressure predictors and the rainfall are not detrended.
 
 The Madden-Julian Oscillation matters a great deal within the Belg season, mostly in the south. It is not predictable at seasonal lead, so it is used for sub-seasonal updates and not as a predictor in the seasonal model.
 
@@ -613,7 +613,7 @@ These points are not yet fixed and change the details above.
 - [x] Dry-cell mask: one mask per target, each from its own mean and lower tercile (decided 2026-12-22).
 - [x] Western Pacific SST gradient: the plain difference of the two box means, not standardised; Mediterranean SST box: the Black Sea cells stay in (decided 2026-12-23).
 - [x] Trend in the statistical model: removed inside the cross-validation loop, fitted on the training years only (decided 2026-12-24).
-- [ ] Trend details for the statistical model: the form of the trend (for example a straight line in time), and whether it is removed from all ten predictors or the SST predictors only, and from the rainfall as well.
+- [x] Trend details: a straight line in time, removed from the six SST predictors only; not from the wind and pressure predictors or the rainfall (decided 2026-12-24).
 - [ ] Administrative boundary dataset for the zone-level bulletins, and the land-cover product for the rangeland mask.
 - [ ] Satellite NDVI product for the pasture outlook.
 - [ ] Access to the water point level records for verification.
