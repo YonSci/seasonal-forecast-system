@@ -53,6 +53,15 @@ Phase 3 ended with 73 tests; phase 4 adds 21:
 
 While the hindcasts ran on 3 cores, with other projects' jobs on the same machine, the same suite took 66.73 s.
 
+The first CI run of the phase 4 commit (`e83e970`, run 51772020923) failed at collection, before any test ran. On a fresh runner properscoring, which xskillscore imports, is compiled for the first time and raises `SyntaxWarning: invalid escape sequence '\i'` in a docstring. The `"error"` filter turned that into a `SyntaxError` in `test_skill.py` and `test_hindcast.py`. Locally the compiled files already existed, so the warning never showed. It was reproduced by deleting properscoring's `.pyc` files, and fixed by adding `"ignore:invalid escape sequence:SyntaxWarning"` to the pytest filters in `pyproject.toml`. Rerun from a fresh compile:
+
+```
+> python -m pytest -q
+94 passed in 28.57s
+> ruff check .
+All checks passed!
+```
+
 ## 3. Evidence
 
 ### Runs
