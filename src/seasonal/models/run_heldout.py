@@ -73,6 +73,18 @@ def assemble(
     if not np.isfinite(mm).all():
         raise ValueError("missing totals at cells of the forecast area")
 
+    x = predictor_rows(table, names, years, start_month, lag_months)
+    return years, cells, mm, x
+
+
+def predictor_rows(
+    table: pl.DataFrame,
+    names: list[str],
+    years: np.ndarray,
+    start_month: int,
+    lag_months: int,
+) -> np.ndarray:
+    """(year, predictor) values of the predictor month of each season year."""
     months = [predictor_month(int(y), start_month, lag_months) for y in years]
     rows = pl.DataFrame({"month": months}).join(table, on="month", how="left")
     x = rows.select(names).to_numpy().astype(float)
@@ -81,7 +93,7 @@ def assemble(
             str(m) for m, ok in zip(months, np.isfinite(x).all(axis=1)) if not ok
         ]
         raise ValueError(f"predictor values missing for months {missing}")
-    return years, cells, mm, x
+    return x
 
 
 def to_dataset(

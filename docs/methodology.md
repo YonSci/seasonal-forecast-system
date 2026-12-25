@@ -240,7 +240,7 @@ Every step that looks at the data sits inside the cross-validation loop. Skill i
 - **Reporting:** skill maps for the three targets, with area averages for the whole country and for each rainfall regime. The statistical model is scored over 1981 to 2026 and also over the 1993 to 2016 subset, the common period with C3S. The subset scores use the same leave-one-year-out hindcast, scored on those 24 years only; the model is not refitted on the subset (decision of 2026-12-24).
 - **Deterministic scores:** computed in square-root rainfall, from the forecast centre and the observed square-root total; the climatology of the RMSE skill score is the training-year mean (decision of 2026-12-24).
 - **Area averages:** for the ranked probability and RMSE skill scores, the errors of all cells are summed, weighted by the cosine of latitude, before the score is formed; the anomaly correlation is the weighted mean of the cell values; ROC areas and reliability diagrams pool all cells and years (decision of 2026-12-24).
-- **Where skill is absent:** the rule that masks a cell or shows climatology is set after the phase 4 skill maps have been reviewed.
+- **Where skill is absent:** a cell has no reliable forecast where the cross-validated ranked probability skill score of the same model, target and issue, over the whole record, is zero or below. Such a cell is drawn grey, as "No reliable forecast", in every forecast map, and its forecast values are withheld from the published files and the point queries; its skill score is still shown (decision of 2026-12-25).
 - **Independent check:** repeat the scores against ENACTS where it is available.
 
 | Forecast type | Metric | What it shows |
@@ -446,7 +446,15 @@ These values are the default design. They are defined once as theme tokens in th
 | Drier | `#B45309` | `#F59E0B` | "Drier than usual" label |
 | No reliable forecast | `#C9CFCB` | `#3A4741` | Greyed-out areas |
 
-- **Map colours:** the rainfall outlook uses the ColorBrewer BrBG brown-to-green scale. Each chances map uses a single-colour scale from light to dark. Every map has a legend with units.
+- **Map colours:** the rainfall outlook uses the ColorBrewer BrBG brown-to-green scale. It shows the forecast median as a percent of the median of the tercile reference period, 1991 to 2020 (decision of 2026-12-25). Each chances map uses a single-colour scale from light to dark. Every map has a legend with units.
+- **Map classes and colours** (decision of 2026-12-25), set in `config/maps.yaml`:
+  - outlook: breaks at 50, 70, 85, 95, 105, 115, 130 and 150 % of normal, in the nine BrBG classes;
+  - chances maps: breaks at 0.35, 0.40, 0.45, 0.50 and 0.60; browns for below normal, purples for near normal (grey already means "No reliable forecast"), blue-greens for above normal;
+  - skill: breaks at 0.05, 0.10, 0.20 and 0.30, in ColorBrewer Blues.
+- **Map signals besides colour** (decision of 2026-12-25):
+  - "No reliable forecast" cells keep the grey fill and carry a hatch on top, because the grey is too close to the light classes of every scale to stand on colour alone;
+  - cells outside the season (too dry) are transparent, with a thin outline and the legend entry "Outside the season (too dry)";
+  - the map layers keep the same colours in both themes, with the light-theme grey; the page around the map follows the theme.
 - **Colour is never the only signal.** A category always carries its word, and an icon where space allows.
 
 | Element | Requirement |

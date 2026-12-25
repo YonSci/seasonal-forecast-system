@@ -14,7 +14,8 @@ the cells of the forecast area and one row of predictor values per season:
    leave-one-year-out within the training years (scikit-learn ``LassoCV``).
 5. The map is rebuilt from the predicted components and the patterns.
 
-``forecast_held_out`` wraps this for one held-out year. Inside the training
+``forecast_held_out`` wraps this for one held-out year, and ``forecast_issue``
+for a published forecast, trained on every earlier year. Inside the training
 years it runs the whole of steps 1 to 5 again for each year left out, which
 gives a fair prediction of every training year. Those predictions choose the
 number of components (lowest area-weighted error of the rebuilt standardised
@@ -312,6 +313,38 @@ class HeldOut:
     training_median_mm: np.ndarray  # (cell,) median total of the training years
 
 
+def _fit_and_predict(
+    t_years: np.ndarray,
+    t_mm: np.ndarray,
+    t_x: np.ndarray,
+    x_new: np.ndarray,
+    year_new: int,
+    detrend: np.ndarray,
+    cells: Cells,
+    settings: EofSettings,
+) -> tuple[Fit, int, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """The fit on the training years and the forecast centre for one new year.
+
+    Returns the fit, the number of components kept, the inner-loop errors, the
+    count of inner fits keeping each predictor, the width and the centre.
+    """
+    if (t_mm < 0).any() or not np.isfinite(t_mm).all():
+        raise ValueError("training totals must be finite and non-negative")
+    t_sqrt = np.sqrt(t_mm)
+
+    inner, inner_fits = inner_predictions(
+        t_years, t_sqrt, t_x, detrend, cells, settings
+    )
+    outer = fit(t_years, t_sqrt, t_x, detrend, cells, settings)
+    errors = component_errors(t_sqrt, inner, outer.y_std, cells)
+    best = int(np.argmin(errors))  # first minimum: the fewest components on a tie
+    k = settings.min_components + best
+    width = np.sqrt(((t_sqrt - inner[:, best]) ** 2).mean(axis=0))
+    centre = predict_sqrt(outer, x_new[None, :], np.array([year_new]), k)[0]
+    selected = np.sum([f.selected for f in inner_fits], axis=0)
+    return outer, k, errors, selected, width, centre
+
+
 def forecast_held_out(
     years: np.ndarray,
     totals_mm: np.ndarray,
@@ -329,33 +362,95 @@ def forecast_held_out(
     years = np.asarray(years)
     train = training_mask(years, held_out)
     t_years, t_mm, t_x = years[train], totals_mm[train], x[train]
-    if (t_mm < 0).any() or not np.isfinite(t_mm).all():
-        raise ValueError("training totals must be finite and non-negative")
-    t_sqrt = np.sqrt(t_mm)
-
-    inner, inner_fits = inner_predictions(
-        t_years, t_sqrt, t_x, detrend, cells, settings
+    outer, k, errors, selected, width, centre = _fit_and_predict(
+        t_years, t_mm, t_x, x[~train][0], int(held_out), detrend, cells, settings
     )
-    outer = fit(t_years, t_sqrt, t_x, detrend, cells, settings)
-    errors = component_errors(t_sqrt, inner, outer.y_std, cells)
-    best = int(np.argmin(errors))  # first minimum: the fewest components on a tie
-    k = settings.min_components + best
-    width = np.sqrt(((t_sqrt - inner[:, best]) ** 2).mean(axis=0))
-
-    centre = predict_sqrt(outer, x[~train], years[~train], k)[0]
     bounds = tercile_bounds_mm(t_mm)
     return HeldOut(
         year=int(held_out),
         fit=outer,
         k=k,
         component_errors=errors,
-        inner_selected=np.sum([f.selected for f in inner_fits], axis=0),
+        inner_selected=selected,
         width=width,
         centre=centre,
         median_mm=np.clip(centre, 0.0, None) ** 2,
         bounds_mm=bounds,
         probabilities=tercile_probabilities(centre, width, np.sqrt(bounds)),
         training_median_mm=np.median(t_mm, axis=0),
+    )
+
+
+@dataclass(frozen=True)
+class Issue:
+    """The forecast of one issue, as it is published."""
+
+    year: int  # season year forecast
+    fit: Fit  # on all training years
+    k: int
+    component_errors: np.ndarray
+    inner_selected: np.ndarray
+    width: np.ndarray
+    centre: np.ndarray
+    median_mm: np.ndarray
+    reference_years: tuple[int, int]  # the fixed tercile reference period
+    bounds_mm: np.ndarray  # (2, cell) tercile boundaries of the reference years
+    normal_mm: np.ndarray  # (cell,) median total of the reference years
+    probabilities: np.ndarray
+
+
+def forecast_issue(
+    years: np.ndarray,
+    totals_mm: np.ndarray,
+    x: np.ndarray,
+    x_new: np.ndarray,
+    season_year: int,
+    detrend: np.ndarray,
+    cells: Cells,
+    reference_years: tuple[int, int],
+    settings: EofSettings,
+) -> Issue:
+    """The published forecast of season_year (methodology, Validation and Stage 1).
+
+    Trained on every year before season_year; rows of season_year or later in
+    totals_mm and x are not read. x_new is the predictor row of the issue. The
+    categories come from the fixed reference period, which must lie wholly
+    inside the training years (decision of 2026-12-22).
+    """
+    years = np.asarray(years)
+    train = years < season_year
+    t_years, t_mm, t_x = years[train], totals_mm[train], x[train]
+    r0, r1 = reference_years
+    ref = (t_years >= r0) & (t_years <= r1)
+    if int(ref.sum()) != r1 - r0 + 1:
+        raise ValueError(
+            f"the tercile reference period {r0}-{r1} must lie wholly inside the "
+            f"training years {int(t_years.min())}-{int(t_years.max())}"
+        )
+    outer, k, errors, selected, width, centre = _fit_and_predict(
+        t_years,
+        t_mm,
+        t_x,
+        np.asarray(x_new, float),
+        int(season_year),
+        detrend,
+        cells,
+        settings,
+    )
+    bounds = tercile_bounds_mm(t_mm[ref])
+    return Issue(
+        year=int(season_year),
+        fit=outer,
+        k=k,
+        component_errors=errors,
+        inner_selected=selected,
+        width=width,
+        centre=centre,
+        median_mm=np.clip(centre, 0.0, None) ** 2,
+        reference_years=(int(r0), int(r1)),
+        bounds_mm=bounds,
+        normal_mm=np.median(t_mm[ref], axis=0),
+        probabilities=tercile_probabilities(centre, width, np.sqrt(bounds)),
     )
 
 

@@ -6,6 +6,7 @@ that does not exist, raises ConfigError naming it.
 
 from __future__ import annotations
 
+import itertools
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -352,4 +353,86 @@ def cca_settings(config_dir: Path | None = None) -> CcaSettings:
         raise ConfigError(
             "models.yaml cca: cca_modes.max exceeds the fewest SST or rainfall modes."
         )
+    return s
+
+
+SKILL_SCORES = ("rpss", "rmsess", "acc")
+SKILL_PERIODS = ("all", "hindcast_period")
+
+
+@dataclass(frozen=True)
+class MapLayer:
+    key: str
+    variable: str
+    units: str
+    breaks: tuple[
+        float, ...
+    ]  # class edges, increasing; a value on an edge is in the upper class
+    colours: tuple[str, ...]  # one more than breaks, "#rrggbb"
+    masked_by_skill: bool
+
+
+@dataclass(frozen=True)
+class MapSettings:
+    skill_score: str
+    skill_period: str
+    skill_greater_than: float
+    max_zoom: int
+    no_reliable_forecast: str
+    layers: dict[str, MapLayer]
+
+
+def _hex(value: str) -> bool:
+    return (
+        isinstance(value, str)
+        and len(value) == 7
+        and value[0] == "#"
+        and all(c in "0123456789abcdefABCDEF" for c in value[1:])
+    )
+
+
+def map_settings(config_dir: Path | None = None) -> MapSettings:
+    """maps.yaml: the skill mask, the tiles and the colours of the published layers."""
+    content = _read_yaml("maps.yaml", config_dir)
+    try:
+        sm, tiles, colours = content["skill_mask"], content["tiles"], content["colours"]
+        layers = {
+            key: MapLayer(
+                key=key,
+                variable=str(e["variable"]),
+                units=str(e["units"]),
+                breaks=tuple(float(b) for b in e["breaks"]),
+                colours=tuple(str(c) for c in e["colours"]),
+                masked_by_skill=bool(e["masked_by_skill"]),
+            )
+            for key, e in content["layers"].items()
+        }
+        s = MapSettings(
+            skill_score=str(sm["score"]),
+            skill_period=str(sm["period"]),
+            skill_greater_than=float(sm["greater_than"]),
+            max_zoom=int(tiles["max_zoom"]),
+            no_reliable_forecast=str(colours["no_reliable_forecast"]),
+            layers=layers,
+        )
+    except (KeyError, TypeError, ValueError, AttributeError) as e:
+        raise ConfigError(f"maps.yaml is incomplete or invalid: {e!r}") from e
+    if s.skill_score not in SKILL_SCORES:
+        raise ConfigError(f"maps.yaml skill_mask.score must be one of {SKILL_SCORES}.")
+    if s.skill_period not in SKILL_PERIODS:
+        raise ConfigError(
+            f"maps.yaml skill_mask.period must be one of {SKILL_PERIODS}."
+        )
+    if not 1 <= s.max_zoom <= 14:
+        raise ConfigError("maps.yaml tiles.max_zoom must be between 1 and 14.")
+    if not _hex(s.no_reliable_forecast):
+        raise ConfigError("maps.yaml colours.no_reliable_forecast must be #rrggbb.")
+    for layer in s.layers.values():
+        b = layer.breaks
+        if not b or any(x >= y for x, y in itertools.pairwise(b)):
+            raise ConfigError(f"maps.yaml layer {layer.key}: breaks must increase.")
+        if len(layer.colours) != len(b) + 1 or not all(map(_hex, layer.colours)):
+            raise ConfigError(
+                f"maps.yaml layer {layer.key}: need len(breaks) + 1 colours as #rrggbb."
+            )
     return s
