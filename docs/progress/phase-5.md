@@ -1,6 +1,6 @@
 # Phase 5: end-to-end slice for the whole season
 
-Status: **part A done** (the pipeline's published outputs), part B (the API and the map on the frontend) not started. Part A stops here for review, as agreed in the plan of 2026-12-25.
+Status: **part A done** (the pipeline's published outputs), part B (the API and the map on the frontend) not started. Part A was reviewed and committed as `53f7315` on 2026-12-25, with CI passing on Linux.
 
 Decisions of 2026-12-25 used here:
 - the map shows a **2026 demonstration**: the January 2026 issue as it would have been made, labelled a demonstration and not archived as an issued forecast;
@@ -54,6 +54,17 @@ All checks passed!
 > ruff format --check src tests
 48 files already formatted
 ```
+
+The same suite, rerun just before the commit `53f7315` after the methodology and report edits:
+
+```
+> python -m pytest -q
+114 passed in 157.94s (0:02:37)
+```
+
+The longer time came from load on this machine, not from the code: nothing but the two documents changed between the runs, and CI ran the whole job in 47 s.
+
+**CI on GitHub Actions (Linux)** for `53f7315`, run 51806419518, workflow `tests`: `completed success` in 47 s. All 114 tests passed there, including the tile tests. So the Linux rasterio wheel's GDAL has the MBTiles driver, as the Windows one does.
 
 Phase 4 ended with 94 tests; phase 5 part A adds 20:
 
@@ -109,6 +120,20 @@ share of the country: below 0.048, near 0.024, above 0.419, no_reliable_forecast
 catalog: 1 forecast(s)
 run time 33.6 s
 ```
+
+The run was repeated after the commit, so that the outputs record committed code:
+
+```
+> python -m seasonal.outputs.publish --domain ethiopia --season belg --target season --year 2026 --status demonstration
+wrote D:\seasonal_forecast_system\data\outputs\published\ethiopia\belg\2026-01\season
+demonstration 2026-01 season: trained [1981, 2025], terciles [1991, 2020], 4 components
+cells: {'outside_season': 1, 'no_reliable_forecast': 749, 'forecast': 725}
+share of the country: below 0.048, near 0.024, above 0.419, no_reliable_forecast 0.509, outside_season 0.001
+catalog: 1 forecast(s)
+run time 90.9 s
+```
+
+Against the first run, `metadata.json` differs only in `created_utc` and `code_commit`, which is now `53f73150325adf665035b6362c9244799f2a2015` with no uncommitted changes. `points.parquet` is identical. The longer run time is the same machine load as in the test rerun.
 
 The run used `PYTHONIOENCODING=utf-8` and `PYTHONWARNINGS=ignore`, as in phase 4, for the xeofs FutureWarning.
 
@@ -232,6 +257,4 @@ Items 1 to 4 were accepted as proposed on 2026-12-25 and are recorded in the met
 - **Part B:** the API (`api/main.py`, `api/requirements.txt`), the frontend, the CI frontend job, the Playwright screenshot, and the test that the API does not import the pipeline.
 - **A real January 2027 issue.** The December 2026 ERSST and ERA5 arrive about 6 to 10 January, and the ERA5 download needs your approval.
 - **Issued forecasts** and the archive that is never recomputed: phase 8. Today only the refusal to overwrite a non-demonstration forecast exists, tested by hand-editing the status.
-- **The CI run** of the new tests on Linux has not happened, because nothing is committed. It will show whether the Linux rasterio wheel's GDAL has the MBTiles driver, as the Windows one does (GDAL 3.12.2).
 - **COG validation** was checked through GDAL's `LAYOUT=COG` tag, not with GDAL's `validate_cloud_optimized_geotiff.py`, which needs the GDAL Python bindings.
-- **Code commit in the outputs.** The demonstration's metadata records `8be6b82... (uncommitted changes)`. After a commit, a rerun takes about 35 s.
