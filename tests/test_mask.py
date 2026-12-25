@@ -1,11 +1,20 @@
 """Country area fraction and the dry-mask flags."""
 
+import dataclasses
+import json
+
 import numpy as np
 import pytest
 import xarray as xr
 
 from seasonal import config
-from seasonal.data.mask import area_fraction, dry_mask_components, forecast_area
+from seasonal.data.download import sha256
+from seasonal.data.mask import (
+    area_fraction,
+    dry_mask_components,
+    forecast_area,
+    regime_masks,
+)
 
 # 2 x 2 cells of 0.25 degrees: 3.0-3.5 N, 33.0-33.5 E.
 DOMAIN = config.Domain(
@@ -130,3 +139,60 @@ def test_zero_tercile_rule_can_be_switched_off():
     flags = dry_mask_components(t, rule)
     assert flags["zero_lower_tercile_AM"].values.tolist() == [[False, True]]
     assert not flags["masked_AM"].any()
+
+
+def _regime_domain(units, min_fraction=0.5):
+    regimes = config.Regimes("geoBoundaries gbOpen ADM2", "ADM2", min_fraction, units)
+    return dataclasses.replace(DOMAIN, regimes=regimes)
+
+
+def _boundary_folder(tmp_path, zones):
+    """An ADM2 file of named squares, with the receipt the reader checks."""
+    folder = tmp_path / "raw" / "boundaries"
+    folder.mkdir(parents=True)
+    features = [
+        {
+            "type": "Feature",
+            "properties": {"shapeName": name},
+            "geometry": {"type": "Polygon", "coordinates": [_square(*box)]},
+        }
+        for name, box in zones.items()
+    ]
+    path = folder / "geoBoundaries-TST-ADM2.geojson"
+    path.write_text(json.dumps({"type": "FeatureCollection", "features": features}))
+    receipt = {path.name: {"bytes": path.stat().st_size, "sha256": sha256(path)}}
+    (folder / "receipts.json").write_text(json.dumps(receipt))
+    return path
+
+
+def test_regime_cells_need_half_their_area_in_the_zones(tmp_path):
+    _boundary_folder(
+        tmp_path,
+        {
+            "A": (33.0, 3.0, 33.25, 3.25),  # the south-west cell
+            "B": (33.25, 3.0, 33.5, 3.125),  # half of the south-east cell
+            "C": (33.0, 3.25, 33.1, 3.5),  # 0.4 of the north-west cell
+        },
+    )
+    domain = _regime_domain(
+        {"south": ("South", ("A", "B")), "north": ("North", ("C",))}
+    )
+    ds = regime_masks(domain, data_dir=tmp_path)
+    np.testing.assert_allclose(ds["fraction_south"].sel(lat=3.125).values, [1.0, 0.5])
+    assert ds["in_south"].sel(lat=3.125).values.tolist() == [True, True]
+    np.testing.assert_allclose(ds["fraction_north"].sel(lat=3.375, lon=33.125), 0.4)
+    assert not ds["in_north"].values.any()
+    assert ds.attrs["use"] == "reporting skill only, not fitting"
+
+
+def test_regime_zone_names_and_overlaps_are_checked(tmp_path):
+    path = _boundary_folder(tmp_path, {"A": (33.0, 3.0, 33.5, 3.5)})
+    with pytest.raises(ValueError, match=r"zones not in .*\['Z'\]"):
+        regime_masks(_regime_domain({"r": ("R", ("A", "Z"))}), data_dir=tmp_path)
+    with pytest.raises(ValueError, match="two regimes"):
+        regime_masks(
+            _regime_domain({"r": ("R", ("A",)), "s": ("S", ("A",))}), data_dir=tmp_path
+        )
+    path.write_text(path.read_text() + " ")  # changed after download
+    with pytest.raises(ValueError, match="receipt"):
+        regime_masks(_regime_domain({"r": ("R", ("A",))}), data_dir=tmp_path)

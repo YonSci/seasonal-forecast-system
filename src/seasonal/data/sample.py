@@ -12,6 +12,12 @@ fraction and mask on the same coarse grid, from the geoBoundaries border
 And ``tests/data/indices_sample.parquet``: the monthly predictor indices of
 ``python -m seasonal.predictors.indices`` from the December before the first
 sample year to the end of the last, unchanged.
+
+And ``tests/data/ersst_sample.zarr``: the ERSST v5 values of the CCA box
+(``config/models.yaml``) in the Decembers before the sample seasons, at every
+``step``-th cell of the 2 degree grid, values unchanged (public domain).
+
+``--only`` rebuilds one of the four files and leaves the others as they are.
 """
 
 from __future__ import annotations
@@ -29,11 +35,14 @@ import xarray as xr
 from seasonal import config
 from seasonal.data import mask
 from seasonal.data.chirps import open_chirps
+from seasonal.data.ersst import open_ersst
 from seasonal.predictors import indices
 
 SAMPLE_PATH = config.REPO_ROOT / "tests" / "data" / "chirps_sample.zarr"
 MASK_SAMPLE_PATH = config.REPO_ROOT / "tests" / "data" / "country_mask_sample.zarr"
 INDEX_SAMPLE_PATH = config.REPO_ROOT / "tests" / "data" / "indices_sample.parquet"
+ERSST_SAMPLE_PATH = config.REPO_ROOT / "tests" / "data" / "ersst_sample.zarr"
+PARTS = ("chirps", "mask", "indices", "ersst")
 
 
 def build_sample(
@@ -100,6 +109,29 @@ def build_index_sample(table: pl.DataFrame, years: tuple[int, int]) -> pl.DataFr
     return sample
 
 
+def build_ersst_sample(
+    sst: xr.DataArray, box: dict, years: tuple[int, int], step: int
+) -> xr.Dataset:
+    """Decembers before the seasons y0 to y1, every step-th cell of the box."""
+    y0, y1 = years
+    region = indices.select_box(sst, box)
+    region = region.isel(lat=slice(None, None, step), lon=slice(None, None, step))
+    months = [f"{y}-12" for y in range(y0 - 1, y1)]
+    picked = xr.concat([region.sel(time=m) for m in months], dim="time")
+    if picked.sizes["time"] != len(months):
+        raise ValueError(f"ERSST store lacks some of the months {months}")
+    ds = picked.astype("float32").to_dataset(name="sst")
+    ds["sst"].attrs = dict(sst.attrs)
+    ds.attrs = {
+        "title": "Sample of NOAA ERSST v5 December SST for tests",
+        "box": json.dumps(box),
+        "step": step,
+        "note": "values unchanged; every step-th cell of the 2 degree grid",
+        "built_by": "python -m seasonal.data.sample",
+    }
+    return ds.chunk({"time": -1, "lat": -1, "lon": -1})
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--domain", required=True, help="a key in config/domains.yaml")
@@ -109,30 +141,45 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument(
         "--factor", type=int, default=4, help="cells per side of each block"
     )
+    parser.add_argument(
+        "--ersst-step", type=int, default=2, help="every n-th ERSST cell of the box"
+    )
+    parser.add_argument("--only", choices=PARTS, help="rebuild one file only")
     args = parser.parse_args(argv)
     config.load_env()
     domain = config.domain(args.domain)
-    ds = build_sample(
-        open_chirps(domain), tuple(args.years), args.factor, domain.min_valid_fraction
-    )
-    write_sample(ds)
-    print(f"Wrote {SAMPLE_PATH}: {dict(ds.sizes)}")
-    masks = build_mask_sample(domain, args.factor)
-    masks.to_zarr(MASK_SAMPLE_PATH, mode="w", consolidated=False)
-    print(
-        f"Wrote {MASK_SAMPLE_PATH}: {int(masks['inside_country'].sum())} of "
-        f"{masks['inside_country'].size} cells inside"
-    )
-    parquet, _ = indices.output_paths()
-    if not parquet.exists():
-        raise FileNotFoundError(
-            f"{parquet} is missing: run python -m seasonal.predictors.indices first"
+    years = tuple(args.years)
+    parts = [args.only] if args.only else list(PARTS)
+    if "chirps" in parts:
+        ds = build_sample(
+            open_chirps(domain), years, args.factor, domain.min_valid_fraction
         )
-    table = build_index_sample(pl.read_parquet(parquet), tuple(args.years))
-    table.write_parquet(INDEX_SAMPLE_PATH)
-    print(
-        f"Wrote {INDEX_SAMPLE_PATH}: {table.height} months, {table.width - 1} indices"
-    )
+        write_sample(ds)
+        print(f"Wrote {SAMPLE_PATH}: {dict(ds.sizes)}")
+    if "mask" in parts:
+        masks = build_mask_sample(domain, args.factor)
+        masks.to_zarr(MASK_SAMPLE_PATH, mode="w", consolidated=False)
+        print(
+            f"Wrote {MASK_SAMPLE_PATH}: {int(masks['inside_country'].sum())} of "
+            f"{masks['inside_country'].size} cells inside"
+        )
+    if "indices" in parts:
+        parquet, _ = indices.output_paths()
+        if not parquet.exists():
+            raise FileNotFoundError(
+                f"{parquet} is missing: run python -m seasonal.predictors.indices first"
+            )
+        table = build_index_sample(pl.read_parquet(parquet), years)
+        table.write_parquet(INDEX_SAMPLE_PATH)
+        print(
+            f"Wrote {INDEX_SAMPLE_PATH}: {table.height} months, "
+            f"{table.width - 1} indices"
+        )
+    if "ersst" in parts:
+        box = config.cca_settings().sst_box
+        sst = build_ersst_sample(open_ersst()["sst"], box, years, args.ersst_step)
+        sst.to_zarr(ERSST_SAMPLE_PATH, mode="w", consolidated=False)
+        print(f"Wrote {ERSST_SAMPLE_PATH}: {dict(sst.sizes)}")
 
 
 if __name__ == "__main__":

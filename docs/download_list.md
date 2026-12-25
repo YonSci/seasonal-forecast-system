@@ -15,6 +15,7 @@ Every file goes into this project's own folder, `<SEASONAL_DATA_DIR>/raw/`, whic
 | 3a | ERA5 `reanalysis-era5-pressure-levels-monthly-means` | `u_component_of_wind` at 850 and 200 hPa | 1980-12 to 2026-11 | 47 requests | about 370 MB (estimate) |
 | 3b | ERA5 `reanalysis-era5-single-levels-monthly-means` | `mean_sea_level_pressure` | 1980-12 to 2026-11 | 47 requests | about 185 MB (estimate) |
 | 4 | geoBoundaries gbOpen, Ethiopia ADM0, GeoJSON | National border | Boundary year 2016, build of 2026-11-02 | 1 file | 125,115 bytes (checked) |
+| 5 | geoBoundaries gbOpen, Ethiopia ADM2, GeoJSON | Zones (74 units) | Boundary year 2016, build of 2026-11-02 | 1 file | 1,188,724 bytes (checked); added 2026-12-24 for phase 4 |
 
 The total is about 1.4 GB. "Checked" means the size was read from the server's response headers without downloading.
 
@@ -48,6 +49,13 @@ The total is about 1.4 GB. "Checked" means the size was read from the server's r
 - **Origin:** Open Africa and Code for Ethiopia data, boundary year 2016.
 - **Licence:** Open Data Commons Open Database License 1.0. Credit is required, and a derived database that is published keeps the same licence. That applies to the 1 degree test mask committed in `tests/data/`.
 - **Purpose:** the country mask. A 0.25 degree cell is inside when at least half its area lies inside the border.
+
+## 5. geoBoundaries, Ethiopia ADM2 (added 2026-12-24)
+
+- **Source:** the geoBoundaries API entry `https://www.geoboundaries.org/api/current/gbOpen/ETH/ADM2/`, pointing to `geoBoundaries-ETH-ADM2.geojson`, the full geometry.
+- **Origin:** Open Africa and Code for Ethiopia, boundary year 2016, the same source and year as the ADM0 border; 74 zones.
+- **Licence:** Open Data Commons Open Database License 1.0, as for ADM0.
+- **Purpose:** the two rainfall regimes for reporting skill (decision of 2026-12-24): a cell belongs to a regime when at least half its area lies in the regime's zones.
 
 ## Not in this list
 

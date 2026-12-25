@@ -142,6 +142,16 @@ class CountryMask:
 
 
 @dataclass(frozen=True)
+class Regimes:
+    """Rainfall regimes for reporting skill: named sets of boundary units."""
+
+    source: str
+    adm: str
+    min_area_fraction: float
+    units: dict[str, tuple[str, tuple[str, ...]]]  # key: (display name, zone names)
+
+
+@dataclass(frozen=True)
 class Domain:
     key: str
     name: str
@@ -153,6 +163,22 @@ class Domain:
     min_valid_fraction: float
     country_mask: CountryMask
     dry_mask: DryMask
+    regimes: Regimes | None = None
+
+
+def _regimes(r: dict) -> Regimes:
+    units = {
+        key: (str(u["name"]), tuple(str(z) for z in u["zones"]))
+        for key, u in r["units"].items()
+    }
+    if not units or any(not zones for _, zones in units.values()):
+        raise ValueError("every regime needs at least one zone")
+    return Regimes(
+        source=str(r["source"]),
+        adm=str(r["adm"]),
+        min_area_fraction=float(r["min_area_fraction"]),
+        units=units,
+    )
 
 
 def _on_lines(value: float, step: float) -> bool:
@@ -182,6 +208,7 @@ def _domain(key: str, entry: dict) -> Domain:
                 mask_zero_lower_tercile=bool(m["mask_zero_lower_tercile"]),
                 period=(int(m["period"][0]), int(m["period"][1])),
             ),
+            regimes=_regimes(entry["regimes"]) if "regimes" in entry else None,
         )
     except (KeyError, TypeError, ValueError, IndexError) as e:
         raise ConfigError(
@@ -290,5 +317,39 @@ def eof_settings(config_dir: Path | None = None) -> EofSettings:
     if s.n_alphas < 2 or not 0 < s.alpha_ratio < 1:
         raise ConfigError(
             "models.yaml eof_baseline: need n_alphas >= 2, 0 < alpha_ratio < 1."
+        )
+    return s
+
+
+@dataclass(frozen=True)
+class CcaSettings:
+    sst_box: dict[str, float]
+    sst_modes: tuple[int, int]
+    rain_modes: tuple[int, int]
+    cca_modes: tuple[int, int]
+
+
+def cca_settings(config_dir: Path | None = None) -> CcaSettings:
+    """The cca section of models.yaml."""
+    content = _read_yaml("models.yaml", config_dir)
+    try:
+        m = content["cca"]
+        s = CcaSettings(
+            sst_box={
+                k: float(m["sst_box"][k]) for k in ("south", "north", "west", "east")
+            },
+            sst_modes=(int(m["sst_modes"]["min"]), int(m["sst_modes"]["max"])),
+            rain_modes=(int(m["rain_modes"]["min"]), int(m["rain_modes"]["max"])),
+            cca_modes=(int(m["cca_modes"]["min"]), int(m["cca_modes"]["max"])),
+        )
+    except (KeyError, TypeError, ValueError) as e:
+        raise ConfigError(f"models.yaml cca is incomplete or invalid: {e!r}") from e
+    for name in ("sst_modes", "rain_modes", "cca_modes"):
+        lo, hi = getattr(s, name)
+        if not 1 <= lo <= hi:
+            raise ConfigError(f"models.yaml cca: need 1 <= {name}.min <= max.")
+    if s.cca_modes[1] > min(s.sst_modes[0], s.rain_modes[0]):
+        raise ConfigError(
+            "models.yaml cca: cca_modes.max exceeds the fewest SST or rainfall modes."
         )
     return s

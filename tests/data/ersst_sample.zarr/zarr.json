@@ -1,0 +1,11 @@
+{
+  "attributes": {
+    "title": "Sample of NOAA ERSST v5 December SST for tests",
+    "box": "{\"south\": -30.0, \"north\": 30.0, \"west\": 30.0, \"east\": -80.0}",
+    "step": 2,
+    "note": "values unchanged; every step-th cell of the 2 degree grid",
+    "built_by": "python -m seasonal.data.sample"
+  },
+  "zarr_format": 3,
+  "node_type": "group"
+}

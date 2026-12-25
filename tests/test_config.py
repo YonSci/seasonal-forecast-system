@@ -51,3 +51,32 @@ def test_sub_season_outside_season_is_rejected(tmp_path):
     )
     with pytest.raises(config.ConfigError, match="sub-season X"):
         config.seasons(tmp_path)
+
+
+def test_regimes_and_cca_settings_match_methodology():
+    r = config.domain("ethiopia").regimes
+    assert r.adm == "ADM2" and r.min_area_fraction == 0.5
+    assert set(r.units) == {"south_southeast", "northeast"}
+    assert "Borena" in r.units["south_southeast"][1]
+    assert len(r.units["south_southeast"][1]) == 10
+    assert r.units["northeast"][1] == (
+        "North Wollo",
+        "South Wollo",
+        "North Shewa(R3)",
+        "Southern",
+    )
+    s = config.cca_settings()
+    assert s.sst_box == {"south": -30.0, "north": 30.0, "west": 30.0, "east": -80.0}
+    assert (s.sst_modes, s.rain_modes, s.cca_modes) == ((3, 8), (4, 6), (1, 3))
+
+
+def test_cca_modes_cannot_exceed_the_field_modes(tmp_path):
+    (tmp_path / "models.yaml").write_text(
+        "cca:\n"
+        "  sst_box: {south: -30, north: 30, west: 30, east: -80}\n"
+        "  sst_modes: {min: 2, max: 8}\n"
+        "  rain_modes: {min: 4, max: 6}\n"
+        "  cca_modes: {min: 1, max: 3}\n"
+    )
+    with pytest.raises(config.ConfigError, match="cca_modes.max"):
+        config.cca_settings(tmp_path)

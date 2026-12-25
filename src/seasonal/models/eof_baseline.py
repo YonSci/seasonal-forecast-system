@@ -148,6 +148,8 @@ def _eof(z: np.ndarray, years: np.ndarray, cells: Cells, n_modes: int) -> EOF:
         check_nans=True,
         sample_name="year",
         solver="full",
+        # the thin SVD: the same leading modes without the (cell x cell) square factor
+        solver_kwargs={"full_matrices": False},
     )
     model.fit(cells.grid(z, {"year": years}), dim="year")
     return model
@@ -355,3 +357,29 @@ def forecast_held_out(
         probabilities=tercile_probabilities(centre, width, np.sqrt(bounds)),
         training_median_mm=np.median(t_mm, axis=0),
     )
+
+
+def hindcast_year(
+    held_out: int,
+    years: np.ndarray,
+    totals_mm: np.ndarray,
+    x: np.ndarray,
+    detrend: np.ndarray,
+    cells: Cells,
+    settings: EofSettings,
+) -> dict:
+    """One year of a leave-one-year-out hindcast, in the form the hindcast runner stores."""
+    r = forecast_held_out(years, totals_mm, x, detrend, cells, held_out, settings)
+    return {
+        "centre": r.centre,
+        "width": r.width,
+        "bounds_mm": r.bounds_mm,
+        "probabilities": r.probabilities,
+        "info": {
+            "components_kept": r.k,
+            "component_errors": r.component_errors.tolist(),
+            "selected": r.fit.selected.tolist(),  # (mode, predictor) of the forecast fit, all modes
+            "lasso_alpha": r.fit.alpha.tolist(),
+            "explained_variance_ratio": r.fit.explained_variance_ratio.tolist(),
+        },
+    }

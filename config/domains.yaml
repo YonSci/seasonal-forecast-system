@@ -19,3 +19,14 @@ ethiopia:
     sub_season_min_mm: 25          # mean sub-season total below this: masked
     mask_zero_lower_tercile: true  # masked where the lower tercile boundary is exactly zero (decision 2026-12-23)
     period: [1981, 2026]           # computed once from these seasons, not refitted in cross-validation
+  regimes:                         # for reporting skill only, never for fitting (decision 2026-12-24)
+    source: geoBoundaries gbOpen ADM2   # boundary year 2016; zone names as in that file
+    adm: ADM2
+    min_area_fraction: 0.5         # a cell belongs to a regime when at least half its area lies in its zones
+    units:
+      south_southeast:
+        name: South and southeast
+        zones: [Borena, Afder, Doolo, Fafan, Jarar, Korahe, Liben, Nogob, Shabelle, Siti]  # Borena and the nine Somali-region zones
+      northeast:
+        name: Northeast
+        zones: [North Wollo, South Wollo, "North Shewa(R3)", Southern]  # R3 is the Amhara North Shewa; Southern is Southern Tigray

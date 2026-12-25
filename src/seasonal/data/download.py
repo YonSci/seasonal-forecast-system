@@ -343,6 +343,9 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--first", help="first month, YYYY-MM")
     parser.add_argument("--last", help="last month, YYYY-MM")
     parser.add_argument("--iso3", help="country code for boundaries, e.g. ETH")
+    parser.add_argument(
+        "--adm", default="ADM0", help="boundaries only: ADM0, ADM1, ADM2"
+    )
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument(
         "--kind",
@@ -355,7 +358,7 @@ def main(argv: list[str] | None = None) -> None:
     if args.dataset == "boundaries":
         if not args.iso3:
             parser.error("boundaries needs --iso3")
-        counts = download_boundaries(args.iso3)
+        counts = download_boundaries(args.iso3, args.adm)
     else:
         if not (args.first and args.last):
             parser.error(f"{args.dataset} needs --first and --last")

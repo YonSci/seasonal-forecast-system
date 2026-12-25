@@ -18,6 +18,11 @@ is below its minimum (``season_min_mm`` for the whole season,
 is set, where that target's own lower tercile boundary is zero. The flags,
 means and tercile boundaries behind each mask are stored with it.
 Written to ``<SEASONAL_DATA_DIR>/zarr/dry_mask_<season>_<domain>.zarr``.
+
+Regimes: for reporting skill only. A cell belongs to a regime when at least
+``regimes.min_area_fraction`` of its area lies in the regime's zones of the
+geoBoundaries file named in ``regimes`` (decision of 2026-12-24).
+Written to ``<SEASONAL_DATA_DIR>/zarr/regimes_<domain>.zarr``.
 """
 
 from __future__ import annotations
@@ -46,8 +51,13 @@ def boundary_file(domain: config.Domain, data_dir: Path | None = None) -> Path:
             f"Only '{GEOBOUNDARIES}' boundaries are read; domain '{domain.key}' asks for "
             f"'{domain.country_mask.source}'."
         )
+    return geoboundaries_file(domain.country_mask.iso3, "ADM0", data_dir)
+
+
+def geoboundaries_file(iso3: str, adm: str, data_dir: Path | None = None) -> Path:
+    """A downloaded geoBoundaries GeoJSON, checked against its receipt."""
     folder = raw_dir(data_dir) / "boundaries"
-    path = folder / f"geoBoundaries-{domain.country_mask.iso3}-ADM0.geojson"
+    path = folder / f"geoBoundaries-{iso3}-{adm}.geojson"
     receipts = json.loads((folder / "receipts.json").read_text())
     rec = receipts.get(path.name)
     if (
@@ -150,6 +160,54 @@ def forecast_area(country: xr.Dataset, flags: xr.Dataset, target: str) -> xr.Dat
     return country["inside_country"] & ~flags[f"masked_{target}"]
 
 
+def regime_masks(domain: config.Domain, data_dir: Path | None = None) -> xr.Dataset:
+    """For each regime: the area fraction in its zones and the cells belonging to it.
+
+    A zone name missing from the boundary file stops the run, and so does a cell
+    that would belong to two regimes.
+    """
+    r = domain.regimes
+    if r is None:
+        raise ValueError(f"domain '{domain.key}' has no regimes in domains.yaml")
+    if r.source != f"geoBoundaries gbOpen {r.adm}":
+        raise ValueError(
+            f"Only geoBoundaries gbOpen regimes are read, not '{r.source}'"
+        )
+    path = geoboundaries_file(domain.country_mask.iso3, r.adm, data_dir)
+    features = json.loads(path.read_text())["features"]
+    by_name: dict[str, list[dict]] = {}
+    for f in features:
+        by_name.setdefault(f["properties"]["shapeName"], []).append(f["geometry"])
+    out = xr.Dataset()
+    for key, (name, zones) in r.units.items():
+        missing = [z for z in zones if z not in by_name]
+        if missing:
+            raise ValueError(f"regime {key}: zones not in {path.name}: {missing}")
+        fraction = area_fraction([g for z in zones for g in by_name[z]], domain)
+        fraction.attrs = {"long_name": f"fraction of the cell in {name}"}
+        member = fraction >= r.min_area_fraction
+        member.attrs = {"long_name": name, "zones": list(zones)}
+        out[f"fraction_{key}"] = fraction
+        out[f"in_{key}"] = member
+    members = [out[f"in_{k}"] for k in r.units]
+    if (sum(m.astype(int) for m in members) > 1).any():
+        raise ValueError("a cell belongs to two regimes")
+    out.attrs = {
+        "domain": domain.key,
+        "boundary": f"{r.source}, {domain.country_mask.iso3}",
+        "boundary_file": path.name,
+        "boundary_sha256": sha256(path),
+        "rule": f"area fraction in the regime's zones >= {r.min_area_fraction}",
+        "licence": "ODbL 1.0; boundaries from geoBoundaries (www.geoboundaries.org)",
+        "use": "reporting skill only, not fitting",
+    }
+    return out
+
+
+def regime_store(domain: config.Domain, data_dir: Path | None = None) -> Path:
+    return (data_dir or config.data_dir()) / "zarr" / f"regimes_{domain.key}.zarr"
+
+
 def _write(ds: xr.Dataset, path: Path) -> None:
     if path.exists():
         shutil.rmtree(path)
@@ -198,6 +256,17 @@ def main(argv: list[str] | None = None) -> None:
         print(
             f"forecast area {key}: {int(forecast_area(country, flags, key).sum())} cells"
         )
+    if domain.regimes is not None:
+        regimes = regime_masks(domain).compute()
+        _write(regimes, regime_store(domain))
+        area = forecast_area(country, flags, WHOLE_SEASON)
+        for key, (name, _) in domain.regimes.units.items():
+            cells = regimes[f"in_{key}"]
+            print(
+                f"regime {key} ({name}): {int(cells.sum())} cells, "
+                f"{int((cells & inside).sum())} inside the country, "
+                f"{int((cells & area).sum())} in the {WHOLE_SEASON} forecast area"
+            )
     n = int((~flags["complete_record"] & inside).sum())
     print(f"incomplete record: {n} cells inside the country")
 
