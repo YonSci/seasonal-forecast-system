@@ -223,6 +223,7 @@ def test_outputs_metadata_points_and_catalog(tmp_path):
             "path": "dom/test/2004-01/season",
         }
     ]
+    assert catalog["domains"] == {"dom": {"outline": None}}
     assert json.loads((root / "catalog.json").read_text()) == catalog
 
     publish.refuse_to_overwrite(out)  # a demonstration may be replaced
@@ -277,3 +278,64 @@ def test_status_outlines_cover_exactly_the_cells_of_each_state():
         for p in ring
     }
     assert all(float(v).is_integer() for p in corners for v in p)  # on cell edges
+
+
+def test_outline_is_the_country_mask_border_rounded(tmp_path):
+    folder = tmp_path / "raw" / "boundaries"
+    folder.mkdir(parents=True)
+    ring = [[33.123456, 3.0], [33.987654, 3.0], [33.5, 3.75], [33.123456, 3.0]]
+    feature = {
+        "type": "Feature",
+        "properties": {"shapeName": "Test"},
+        "geometry": {"type": "Polygon", "coordinates": [ring]},
+    }
+    path = folder / "geoBoundaries-TST-ADM0.geojson"
+    path.write_text(json.dumps({"type": "FeatureCollection", "features": [feature]}))
+    receipt = {path.name: {"bytes": path.stat().st_size, "sha256": mask.sha256(path)}}
+    (folder / "receipts.json").write_text(json.dumps(receipt))
+    domain = config.Domain(
+        key="dom",
+        name="Test",
+        south=3.0,
+        north=4.0,
+        west=33.0,
+        east=34.0,
+        resolution=0.25,
+        min_valid_fraction=0.5,
+        country_mask=config.CountryMask("geoBoundaries gbOpen ADM0", "TST", 0.5),
+        dry_mask=config.DryMask(50, 25, True, (2001, 2006)),
+    )
+    root = tmp_path / "published"
+    out = publish.write_outline(domain, root, tmp_path)
+    assert out == root / "dom" / "outline.geojson"
+    outline = json.loads(out.read_text())
+    assert outline["licence"] == "ODbL 1.0" and outline["boundary_file"] == path.name
+    assert outline["features"][0]["geometry"]["coordinates"] == [
+        [[33.1235, 3.0], [33.9877, 3.0], [33.5, 3.75], [33.1235, 3.0]]
+    ]
+    # the catalog points to the outline of a domain with a published forecast
+    (root / "dom/test/2004-01/season").mkdir(parents=True)
+    (root / "dom/test/2004-01/season/metadata.json").write_text(
+        json.dumps(
+            {
+                "domain": "dom",
+                "season": "test",
+                "issue": "2004-01",
+                "target": "season",
+                "season_year": 2004,
+                "start_month": 1,
+                "status": "demonstration",
+                "model": publish.MODEL,
+            }
+        )
+    )
+    assert publish.update_catalog(root)["domains"] == {
+        "dom": {"outline": "dom/outline.geojson"}
+    }
+
+
+def test_data_sources_are_codes_of_the_pool_fields():
+    settings = config.predictor_settings()
+    pool = config.predictor_pool("belg", "ethiopia")
+    sources = publish.data_sources(pool, settings["predictors"], settings["fields"])
+    assert sources == ["chirps", "era5", "ersst"]

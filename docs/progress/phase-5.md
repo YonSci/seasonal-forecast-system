@@ -1,6 +1,6 @@
 # Phase 5: end-to-end slice for the whole season
 
-Status: **part A done** (the pipeline's published outputs), part B (the API and the map on the frontend) not started. Part A was reviewed and committed as `53f7315` on 2026-12-25, with CI passing on Linux.
+Status: **done, for review.** Part A (the pipeline's published outputs) was reviewed and committed as `53f7315` on 2026-12-25, with CI passing on Linux. Part B (the API and the map on the frontend) is below and not yet committed. The map shows in the browser from the stored output: section 3 has the screenshots.
 
 Decisions of 2026-12-25 used here:
 - the map shows a **2026 demonstration**: the January 2026 issue as it would have been made, labelled a demonstration and not archived as an issued forecast;
@@ -9,6 +9,13 @@ Decisions of 2026-12-25 used here:
 - the frontend builds the full map route plus a basic home page (part B).
 
 The first two are recorded in `docs/methodology.md`.
+
+Decisions of 2026-12-25 for part B, also recorded in the methodology:
+- **map base:** no basemap; the national border from the geoBoundaries ADM0 polygon of the country mask, credited on the map;
+- **where the pages get the forecast:** the static pages are built from `catalog.json` and `metadata.json` read straight from the published store; the browser asks the API only for point values;
+- **home page:** every section of the landing page, listing only the features that exist;
+- **dependencies:** uvicorn and orjson (Python, dev), http-server (frontend, dev), and next, react, maplibre-gl, pmtiles, @tanstack/react-query, tailwindcss, lucide-react and next-intl.
+- The map decisions accepted earlier the same day (hatch over the grey cells, outlined too-dry cells, the same map colours in both themes) are built here.
 
 ## 1. What was built
 
@@ -41,6 +48,54 @@ What one publish run writes, under `data/outputs/published/<domain>/<season>/<is
 | `archive/fit.json`, `archive/forecast.zarr` | Everything fitted (the same record as the held-out runs), and the forecast before the skill mask. |
 
 Each run also rewrites `data/outputs/published/catalog.json`, the list of published forecasts for the API and the frontend.
+
+### Part B
+
+**Pipeline additions** (`src/seasonal/outputs/publish.py`, `config/predictors.yaml`, `src/seasonal/config.py`):
+
+| What | Detail |
+| --- | --- |
+| `published/<domain>/outline.geojson` | `write_outline`: the geoBoundaries ADM0 polygon that the country mask is built from, checked against its download receipt, coordinates rounded to 4 decimals (about 11 m), with its licence (ODbL 1.0), credit and SHA-256. 50,195 bytes for Ethiopia, 2,879 points. |
+| `catalog.json` | A `domains` entry per domain with a published forecast, naming its outline file. |
+| `metadata.json` | Three more code fields: `season_targets` (each target's months), `season_start_months` and `data_sources` (`chirps`, then the source code of each predictor field). |
+| `config/predictors.yaml` | Each field carries a `source` code (`ersst`, `era5`); `predictor_settings()` refuses a field without one. |
+
+**The API** (`api/`):
+
+| File | What it does |
+| --- | --- |
+| `api/main.py` | FastAPI app, read-only. `GET /health`; `GET /v1/catalog`; `GET /v1/forecasts/{domain}/{season}/{issue}/{target}` (the stored `metadata.json`); `.../point?lat=&lon=` (the row of the cell holding the point, read from `points.parquet` with DuckDB). Only paths listed in the catalog are opened. Responses are codes and numbers, written with orjson, with a 5-minute cache header. `SEASONAL_DATA_DIR` is required: without it every route answers 503, naming the variable. `SEASONAL_API_CORS_ORIGINS` lists the allowed origins. |
+| `api/requirements.txt` | fastapi, uvicorn, orjson, duckdb: nothing from the modelling stack. |
+| `tests/test_api.py` (new, 13 tests) | Every route on a forecast published from the sample; 404 for anything outside the catalog, including `..` paths; every cell of the sample queried at its centre and near a corner; withheld values; outside the country and outside the grid; the edges of the grid; CORS; and the import test. |
+
+**The frontend** (`frontend/`, Next.js 16.5.3 as a static export, React 19.3, Tailwind 4.3, MapLibre GL 6.23, pmtiles 4.5, TanStack Query 5, next-intl 4.17, Lucide):
+
+| File | What it does |
+| --- | --- |
+| `src/app/(root)/page.tsx`, `src/app/[lang]/page.tsx` | `/` and `/en/` forward the reader to the outlook chosen last on this device, else the first one published; with nothing published, they say so. |
+| `src/app/[lang]/[country]/[season]/layout.tsx` | One page per published country and season (`generateStaticParams` from the catalog); the header. With nothing published, one placeholder page that says so. |
+| `src/app/[lang]/[country]/[season]/page.tsx` | The home page: hero (title, issue month, demonstration banner, "Open the map"), latest outlook card, how reliable it is, about, what the maps show, data sources, method in brief, footer. All numbers come from `metadata.json`. |
+| `src/app/[lang]/[country]/[season]/map/page.tsx` | The map page, for the latest issue. The target and layer are kept in the address (`?target=&layer=`). |
+| `src/components/Header.tsx` | Site name; links to Outlook, Maps, Method and Data; country, season and language menus from the catalog and the offered languages; theme switch. Remembers the choice on the device. |
+| `src/components/OutlookCard.tsx` | The share of the country where each outcome is most likely, in words, numbers, icons and a bar; also the no-reliable and too-dry shares. |
+| `src/components/map/ForecastMap.tsx` | MapLibre, loaded only in the browser after the page. The PMTiles come straight from the published store through the PMTiles protocol, drawn with nearest resampling. A hatch is drawn over the no-reliable cells and an outline round the too-dry cells, both from `status.geojson`; the national border comes from `outline.geojson`. The background and border follow the theme; the layers do not. |
+| `src/components/map/MapView.tsx`, `Legend.tsx`, `PointPanel.tsx` | The layer switch, the legend built from the stored breaks and colours (with the hatch and outline entries), and the values of a tapped place from the API, with a waiting message for a slow wake-up. |
+| `src/lib/published.ts` | Build-time reader of the published store (`SEASONAL_PUBLISHED_SOURCE`: a folder now, an R2 address later). |
+| `src/lib/format.ts`, `legend.ts`, `names.ts`, `choice.ts`, `types.ts` | Number and date formatting with Latin numerals; legend classes; display names of codes from the translation files; the remembered choice; the types of the published files. |
+| `messages/en.json` | Every piece of interface text. |
+| `src/app/globals.css` | The methodology's colour tokens for both themes, the type and the breakpoints, as Tailwind 4 theme tokens. |
+| `src/config/site.ts` | The site name, in one value; the methodology link; the layer order. |
+| `scripts/copy-maplibre-worker.mjs` | Copies MapLibre's worker into `public/` before each build (see Deviations). |
+| `e2e/screenshots.spec.ts`, `playwright.config.ts` | The screenshot test on desktop and phone sizes. |
+| `.env.example` | `SEASONAL_PUBLISHED_SOURCE`, `NEXT_PUBLIC_PUBLISHED_URL`, `NEXT_PUBLIC_API_URL`. |
+
+**Other files:**
+- `.github/workflows/tests.yml`: a `frontend` job runs `npm ci`, lint, type check and a build with nothing published, then checks that the page says no forecast is published.
+- `.env.example`: `SEASONAL_API_CORS_ORIGINS`.
+- `README.md`: running the site locally.
+- `pyproject.toml`, `uv.lock`: fastapi 0.168.5, httpx2 2.18.2, orjson 3.13.0, uvicorn 0.58.0 in the dev group; `pythonpath = ["."]` so that the tests can import `api`.
+- `docs/methodology.md`: the map-base and page-source decisions.
+- `api/.gitkeep` and `frontend/.gitkeep` removed.
 
 ## 2. Test results
 
@@ -137,6 +192,113 @@ Against the first run, `metadata.json` differs only in `created_utc` and `code_c
 
 The run used `PYTHONIOENCODING=utf-8` and `PYTHONWARNINGS=ignore`, as in phase 4, for the xeofs FutureWarning.
 
+### Part B
+
+```
+> python -m pytest -q
+129 passed in 43.76s
+
+> ruff check .
+All checks passed!
+
+> ruff format --check src tests api
+50 files already formatted
+```
+
+Part B adds 15 tests: 13 in `tests/test_api.py` and 2 in `tests/test_publish.py`.
+
+```
+> python -m pytest tests/test_api.py tests/test_publish.py -v -k "api or outline or data_sources"
+tests/test_api.py::test_health_and_catalog PASSED
+tests/test_api.py::test_missing_data_folder_names_the_variable PASSED
+tests/test_api.py::test_forecast_metadata_is_served_as_stored PASSED
+tests/test_api.py::test_only_catalogued_forecasts_are_opened[/v1/forecasts/dom/test/2004-02/season] PASSED
+tests/test_api.py::test_only_catalogued_forecasts_are_opened[/v1/forecasts/dom/other/2004-01/season] PASSED
+tests/test_api.py::test_only_catalogued_forecasts_are_opened[/v1/forecasts/dom/test/2004-01/..] PASSED
+tests/test_api.py::test_only_catalogued_forecasts_are_opened[/v1/forecasts/dom/test/2004-01/%2E%2E] PASSED
+tests/test_api.py::test_only_catalogued_forecasts_are_opened[/v1/forecasts/dom/test/2004-01/season%2F..%2F..] PASSED
+tests/test_api.py::test_point_returns_the_row_of_the_cell PASSED
+tests/test_api.py::test_point_withholds_the_forecast_where_there_is_none PASSED
+tests/test_api.py::test_point_outside_the_country_and_outside_the_grid PASSED
+tests/test_api.py::test_cors_allows_only_the_configured_origins PASSED
+tests/test_api.py::test_api_imports_no_pipeline_or_numerical_package PASSED
+tests/test_publish.py::test_status_outlines_cover_exactly_the_cells_of_each_state PASSED
+tests/test_publish.py::test_outline_is_the_country_mask_border_rounded PASSED
+tests/test_publish.py::test_data_sources_are_codes_of_the_pool_fields PASSED
+====================== 16 passed, 8 deselected in 20.45s ======================
+```
+
+The status-outline test is from part A; the `-k` filter matched it too.
+
+**The import test** starts a fresh Python process, imports `api.main`, and checks that none of these was loaded: `seasonal`, xarray, rasterio, dask, scikit-learn, xeofs, xskillscore, zarr, polars, pandas, numba, numpy, pyarrow. Run by hand, the API process loads duckdb, orjson, pydantic and starlette, and not numpy.
+
+**Frontend checks:**
+
+```
+> npm run lint
+> eslint
+(no problems)
+
+> npm run typecheck
+> next typegen && tsc --noEmit
+✓ Types generated successfully
+
+> npm run build            (SEASONAL_PUBLISHED_SOURCE=../data/outputs/published)
+✓ Compiled successfully
+Route (app)
+┌ ○ /
+├ ○ /_not-found
+├   /[lang]
+│ └ ● /en
+├   /[lang]/[country]/[season]
+│ └ ● /en/ethiopia/belg
+└   /[lang]/[country]/[season]/map
+  └ ● /en/ethiopia/belg/map
+```
+
+A build with no published source, as in CI, makes `/en/none/none/` and `/en/none/none/map/`. The pages `/en/`, `/en/none/none/` and `/en/none/none/map/` each contain "No forecast has been published yet.", which is what the CI job checks.
+
+**Screenshot test**, against the three local servers (static site on 3000, published store on 8081, API on 8000). It was run first in the installed Microsoft Edge, while the Playwright Chromium download was still running:
+
+```
+> PW_CHANNEL=msedge npx playwright test
+Running 6 tests using 2 workers
+  ok 2 [desktop] › e2e\screenshots.spec.ts:28:3 › home page, light (4.1s)
+  ok 1 [phone] › e2e\screenshots.spec.ts:28:3 › home page, light (4.6s)
+  ok 3 [desktop] › e2e\screenshots.spec.ts:28:3 › home page, dark (1.7s)
+  ok 4 [phone] › e2e\screenshots.spec.ts:28:3 › home page, dark (2.1s)
+  ok 5 [desktop] › e2e\screenshots.spec.ts:43:1 › map page: layers, legend and a tapped place (3.7s)
+  ok 6 [phone] › e2e\screenshots.spec.ts:43:1 › map page: layers, legend and a tapped place (3.8s)
+  6 passed (12.0s)
+```
+
+Then in Playwright's own Chromium, once it had downloaded. This run wrote the screenshots in section 3:
+
+```
+> npx playwright test
+  ok 2 [desktop] › e2e\screenshots.spec.ts:28:3 › home page, light (1.8s)
+  ok 1 [phone] › e2e\screenshots.spec.ts:28:3 › home page, light (2.3s)
+  ok 3 [desktop] › e2e\screenshots.spec.ts:28:3 › home page, dark (859ms)
+  ok 4 [phone] › e2e\screenshots.spec.ts:28:3 › home page, dark (1.2s)
+  ok 5 [desktop] › e2e\screenshots.spec.ts:43:1 › map page: layers, legend and a tapped place (4.7s)
+  ok 6 [phone] › e2e\screenshots.spec.ts:43:1 › map page: layers, legend and a tapped place (4.8s)
+  6 passed (9.3s)
+```
+
+What it checks:
+- the heading and the demonstration banner on each page;
+- the map drawing everything visible before each screenshot (MapLibre's `idle` event);
+- the layer kept in the address;
+- that the legend shows its title and the "No reliable forecast" entry;
+- tapping the map at 9.03° N, 38.74° E (Addis Ababa), where the panel shows the API's answer, "Most likely: Wetter than usual";
+- no console error and no page error.
+
+The first runs found two faults, both fixed before the run above:
+- **MapLibre's worker did not load**, so the GeoJSON sources never loaded and the map never finished drawing.
+- **The map was rebuilt on every layer change**, because writing the layer into the address re-rendered the page. The address is now changed with the browser's history API, and the map lives as long as its forecast's folder.
+
+The test's idle wait also now resets on every layer change, so it cannot pass on a stale state.
+
 ## 3. Evidence
 
 **The published layers as their tiles draw them:** `docs/progress/figures/phase-5/published_layers.png`. The figure stitches the zoom-6 tiles of each layer, the same images MapLibre will draw, and adds the legend from `metadata.json`.
@@ -203,6 +365,75 @@ The remaining files:
 
 All of these are below the normal-vision floor of 15. The darker grey `#A7AFAA` was also tried: it moves the problem to the middle classes (ΔE down to 8.0 / 4.8). No single grey separates from every class of five ramps, so the grey needs a texture as a second signal. That is the purpose of `status.geojson` (Open questions, item 2).
 
+### Part B: the map in the browser
+
+Screenshots, all from the stored 2026 demonstration, in `docs/progress/figures/phase-5/`:
+
+| File | What it shows |
+| --- | --- |
+| `site_map_desktop_outlook.png` | The map page, rainfall outlook: BrBG classes, hatched grey cells, the border, the legend with units. |
+| `site_map_desktop_prob_above.png` | The chance of a wetter season. |
+| `site_map_desktop_skill.png` | Reliability (RPSS in Blues), with the one too-dry cell outlined in the northeast. |
+| `site_map_desktop_point.png` | A tap near Addis Ababa and its values from the API. |
+| `site_map_phone_*.png` | The same four on a phone (Pixel 7 size), legend below the map. |
+| `site_home_desktop_light.png`, `site_home_desktop_dark.png`, `site_home_phone_light.png`, `site_home_phone_dark.png` | The home page in both themes. |
+
+**The tapped place, the API and the map agree.** The panel in `site_map_desktop_point.png` (tap at 9.05° N, 38.72° E) and the API, asked directly for 9.03° N, 38.74° E:
+
+```
+> curl "http://localhost:8000/v1/forecasts/ethiopia/belg/2026-01/season/point?lat=9.03&lon=38.74"
+{"domain":"ethiopia","season":"belg","issue":"2026-01","target":"season","status_of_forecast":"demonstration",
+ "query":{"lat":9.03,"lon":38.74},"cell":{"lat":9.125,"lon":38.625},"status":"forecast","most_likely":"above",
+ "values":{"percent_of_normal":131.39,"prob_below":0.1257,"prob_near":0.2502,"prob_above":0.6241,"median_mm":403.41,
+ "normal_mm":307.03,"tercile_lower_mm":279.39,"tercile_upper_mm":366.93,"rpss":0.1584}}
+```
+
+(Numbers shortened here; the API returns them in full.) The panel shows:
+- most likely wetter than usual;
+- the chances of a drier, normal and wetter season as 13%, 25% and 62%;
+- expected rainfall of 131% of normal (403 mm), with a normal of 307 mm and a normal range of 279 to 367 mm;
+- a skill score of 0.16.
+
+The cell holding 9.03° N, 38.74° E spans 9.0–9.25° N and 38.5–38.75° E, centre 9.125° N, 38.625° E.
+
+A cell with no reliable forecast, 7.0° N, 40.0° E (cell centre 7.125° N, 40.125° E):
+- `status` is `no_reliable_forecast`;
+- every forecast value is null;
+- the normal (327 mm), the normal range and the skill score (−0.030) are still given.
+
+**The home page numbers** come from `metadata.json`:
+
+| On the page | Value | From |
+| --- | --- | --- |
+| Drier, near normal, wetter than usual | 5%, 2%, 42% | `category_shares` 0.048, 0.024, 0.419 |
+| No reliable forecast; outside the season | 51%; under 1% | 0.509; 0.001 |
+| Reliable over | 49% of the country | below + near + above |
+| Seasons learned from | 45 seasons, 1981 to 2025 | `training_years` |
+| Compared with | 1991 to 2020 | `tercile_reference_period` |
+| Updates planned | January to May | `season_start_months` |
+
+**Page weight** of the built site, every file the page loads before the map, gzip-compressed:
+
+| Page | Files | Raw | Gzip |
+| --- | ---: | ---: | ---: |
+| Home | 13 | 738 KB | 256 KB (JavaScript 196, fonts 47, HTML 8, CSS 5) |
+| Map page, before the map | 15 | 746 KB | 263 KB |
+
+The methodology target is under about 500 KB, not counting the map. The map then loads its own code (1,019 KB raw, 274 KB gzip) and MapLibre's worker (494 KB raw, 140 KB gzip), plus about 37 KB of tiles per layer.
+
+**Text contrast** (WCAG ratio) of the theme tokens:
+
+| Pair | Light | Dark |
+| --- | ---: | ---: |
+| Text on background | 16.04 | 15.83 |
+| Text on surface | 16.77 | 14.29 |
+| Muted text on background | 6.04 | 8.10 |
+| Muted text on surface | 6.31 | 7.31 |
+| Accent (links) on background | 5.23 | 9.94 |
+| Button text on accent | 5.47 | 8.97 |
+
+All are above the 4.5 the methodology asks for.
+
 ## 4. Deviations from the methodology
 
 Checked section by section:
@@ -231,6 +462,35 @@ Checked section by section:
 - **Build order and safeguards:** the forecast is masked where cross-validated skill is absent. The ICPAC and EMI comparison is still not done (phase 4).
 - **Development plan:** none beyond the above.
 
+### Part B
+
+- **System architecture and deployment:**
+  - Everything runs locally; Render, Vercel and R2 come in phase 8. A local file server with Range requests stands in for R2.
+  - New environment variables, which the CLAUDE.md table does not list: `SEASONAL_API_CORS_ORIGINS`, `SEASONAL_PUBLISHED_SOURCE`, `NEXT_PUBLIC_PUBLISHED_URL`, `NEXT_PUBLIC_API_URL`.
+- **Packages:**
+  - **`httpx2` in place of `httpx`.** Starlette 1.11, which FastAPI 0.168 uses, deprecates `httpx` for its test client and asks for `httpx2`. Both are dev only.
+  - **orjson responses.** FastAPI 0.168 deprecates its own `ORJSONResponse`, so `api/main.py` has a six-line class that calls `orjson.dumps`.
+  - **Tailwind theme tokens.** Tailwind 4 keeps them in `globals.css` (`@theme`), not in a JavaScript configuration file. They are still defined once.
+  - **MapLibre's worker** is copied into `public/` before each build and set with `setWorkerUrl`. MapLibre 6 looks for it next to its own module, which the bundler moves.
+  - **Browser.** The test can also run in the installed Microsoft Edge (`PW_CHANNEL=msedge`), which was used while the Chromium download was slow. The screenshots in this report are from Playwright's Chromium.
+  - **Charts.** No chart library was added; no chart is needed yet.
+- **Frontend, Choosing country, season and language:**
+  - **English only**, as planned: no other language has been reviewed. The Amharic version and its Ethiopian calendar are not built.
+  - `/` and `/<lang>/` forward with a script, because a static site has no server redirects. Without scripts they show links to every published outlook.
+- **Landing page:**
+  - **Latest outlook:** only the whole-season card; the two sub-season cards come with phase 6.
+  - **Hero:** no preview image of the forecast map; only the title, the issue month and the button.
+  - **What the maps show** lists only what exists: the rainfall outlook, the chances maps, the reliability map and "Your location". It leaves out season so far, choices, your threshold, similar past years and the scorecard.
+  - **Data sources** lists what this model uses: CHIRPS, NOAA ERSST and ERA5, from the metadata's `data_sources`, plus the border. C3S is not listed: it is not used yet.
+  - **Method in brief:** the methodology's draft has three steps, the second about the C3S models. The page shows three steps written for the EOF baseline, keyed by the model code, so a hybrid forecast will bring its own.
+  - **How reliable it is** gives the share of the country with a reliable forecast. It does not yet name regions.
+  - **Footer:** no next-update date. A demonstration has none, and the issue schedule comes with phases 6 and 8.
+- **Landing page design requirements:**
+  - **Sharing:** the title and description are set; the preview image is not made.
+  - **Speed:** Lighthouse was not run. The first load was measured instead (Evidence).
+  - **Keyboard:** the menus, the layer switch, the map's zoom buttons and MapLibre's keyboard panning all work. A place's values can only be reached by pointing or tapping on the map: there is no keyboard way to choose a place yet.
+- **API:** the point route also returns `status_of_forecast` (`demonstration`), so a client can label the answer.
+
 `config/maps.yaml` is a fifth configuration file, which the CLAUDE.md layout does not list.
 
 ## 5. Open questions
@@ -252,9 +512,20 @@ Items 1 to 4 were accepted as proposed on 2026-12-25 and are recorded in the met
    - the 64 zones in the ADM2 file against the 74 in its metadata;
    - your approval of the ADM2 download.
 
+Part B:
+
+6. **The wording of the home page.** Every English sentence is mine, in `frontend/messages/en.json`, within the 60-word limit. The reliability sentence, "In past years this forecast did better than the usual rainfall over 49% of the country", needs your check in particular.
+7. **A keyboard way to choose a place**, such as a coordinate or place-name box beside the map. Propose it for a later phase, or add it now?
+8. **The screenshot test in CI.** It needs a published forecast. CI could publish one from the 1° sample and run the test there. Or it stays a local check run for each phase report, as now.
+
 ## 6. Not done
 
-- **Part B:** the API (`api/main.py`, `api/requirements.txt`), the frontend, the CI frontend job, the Playwright screenshot, and the test that the API does not import the pipeline.
+- **Deployment:** the API on Render, the site on Vercel and the store on R2, with its CORS rule: phase 8.
+- **Languages:** Amharic, its Ethiopian calendar and the other three languages.
+- **The hero map preview and the sharing image.**
+- **Lighthouse:** not run.
+- **The CI run of part B:** it has not happened, because part B is not committed.
+- **Code commit in the outputs.** The demonstration was rerun during part B to write the outline and the new metadata fields, so it again records `6bb9559... (uncommitted changes)`. A rerun after the commit takes about 30 s.
 - **A real January 2027 issue.** The December 2026 ERSST and ERA5 arrive about 6 to 10 January, and the ERA5 download needs your approval.
 - **Issued forecasts** and the archive that is never recomputed: phase 8. Today only the refusal to overwrite a non-demonstration forecast exists, tested by hand-editing the status.
 - **COG validation** was checked through GDAL's `LAYOUT=COG` tag, not with GDAL's `validate_cloud_optimized_geotiff.py`, which needs the GDAL Python bindings.

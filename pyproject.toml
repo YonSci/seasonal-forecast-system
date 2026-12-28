@@ -60,7 +60,11 @@ filterwarnings = [
 
 [dependency-groups]
 dev = [
+    "fastapi>=0.168.5",
+    "httpx2>=2.18.2",
     "matplotlib>=3.11.2",
+    "orjson>=3.13.0",
     "pytest>=9.2.0",
     "ruff>=0.17.8",
+    "uvicorn>=0.58.0",
 ]

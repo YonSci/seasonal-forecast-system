@@ -363,6 +363,7 @@ The frontend is a Next.js app on Vercel with static pages and a map that reads i
 - The map component is lazy-loaded, so the page content appears first and the map follows.
 - The R2 bucket needs a CORS rule that allows the frontend origin, or the browser cannot read the tiles.
 - The Render instance can be slow to wake. Pages and map tiles do not depend on it; only point queries do.
+- **Where the pages get the forecast** (decision of 2026-12-25): the static pages are built from the catalog and the forecast metadata read straight from the published store, the same place as the tiles. The browser asks the API only for point values.
 
 ### Choosing country, season and language
 
@@ -455,6 +456,7 @@ These values are the default design. They are defined once as theme tokens in th
   - "No reliable forecast" cells keep the grey fill and carry a hatch on top, because the grey is too close to the light classes of every scale to stand on colour alone;
   - cells outside the season (too dry) are transparent, with a thin outline and the legend entry "Outside the season (too dry)";
   - the map layers keep the same colours in both themes, with the light-theme grey; the page around the map follows the theme.
+- **Map base** (decision of 2026-12-25): no basemap. The map shows the page background, the forecast layers and the national border, taken from the same geoBoundaries ADM0 polygon as the model's country mask and credited on the map (ODbL).
 - **Colour is never the only signal.** A category always carries its word, and an icon where space allows.
 
 | Element | Requirement |

@@ -25,7 +25,10 @@ Writes, under ``<SEASONAL_DATA_DIR>/outputs/published/<domain>/<season>/
 - ``archive/fit.json`` and ``archive/forecast.zarr``: everything fitted, and the
   forecast before the skill mask.
 
-and rewrites ``published/catalog.json``, the list of published forecasts.
+and ``published/<domain>/outline.geojson``, the national border drawn on the
+map (the geoBoundaries ADM0 polygon of the country mask, decision of
+2026-12-25), and rewrites ``published/catalog.json``, the list of published
+forecasts.
 
 Only demonstrations are written in this phase. A forecast already published
 with another status is never overwritten (CLAUDE.md, rule 11).
@@ -340,6 +343,53 @@ def write_outputs(
     return meta
 
 
+OUTLINE_DECIMALS = 4  # about 11 m, well below the 0.25 degree cells
+
+
+def write_outline(
+    domain: config.Domain, root: Path, data_dir: Path | None = None
+) -> Path:
+    """The national border of the country mask, for the map; returns its path."""
+    path = mask.boundary_file(domain, data_dir)
+    source = json.loads(path.read_text(encoding="utf-8"))
+
+    def rounded(c):
+        if isinstance(c[0], (int, float)):
+            return [round(c[0], OUTLINE_DECIMALS), round(c[1], OUTLINE_DECIMALS)]
+        return [rounded(x) for x in c]
+
+    features = [
+        {
+            "type": "Feature",
+            "properties": {"iso3": domain.country_mask.iso3},
+            "geometry": {
+                "type": f["geometry"]["type"],
+                "coordinates": rounded(f["geometry"]["coordinates"]),
+            },
+        }
+        for f in source["features"]
+    ]
+    outline = {
+        "type": "FeatureCollection",
+        "source": domain.country_mask.source,
+        "licence": "ODbL 1.0",
+        "credit": "geoBoundaries (www.geoboundaries.org)",
+        "boundary_file": path.name,
+        "boundary_sha256": mask.sha256(path),
+        "features": features,
+    }
+    out = root / domain.key / "outline.geojson"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(outline, separators=(",", ":")))
+    return out
+
+
+def data_sources(pool: dict, definitions: dict, fields: dict) -> list[str]:
+    """Codes of the datasets behind a forecast: the rainfall, then the predictor fields."""
+    used = {fields[definitions[n]["field"]]["source"] for n in pool["predictors"]}
+    return ["chirps", *sorted(used)]
+
+
 def refuse_to_overwrite(out: Path) -> None:
     existing = out / "metadata.json"
     if existing.is_file():
@@ -394,9 +444,18 @@ def update_catalog(root: Path) -> dict:
                 "path": path.parent.relative_to(root).as_posix(),
             }
         )
+    domains = {}
+    for key in sorted({e["domain"] for e in entries}):
+        outline = root / key / "outline.geojson"
+        domains[key] = {
+            "outline": outline.relative_to(root).as_posix()
+            if outline.is_file()
+            else None
+        }
     catalog = {
         "schema": SCHEMA,
         "updated_utc": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
+        "domains": domains,
         "forecasts": entries,
     }
     root.mkdir(parents=True, exist_ok=True)
@@ -431,7 +490,8 @@ def main(argv: list[str] | None = None) -> None:
     refuse_to_overwrite(out)
 
     pool = config.predictor_pool(season.key, domain.key)
-    definitions = config.predictor_settings()["predictors"]
+    predictor_config = config.predictor_settings()
+    definitions = predictor_config["predictors"]
     names = list(pool["predictors"])
     detrend = np.array([definitions[n].get("detrend") == "linear" for n in names])
     settings = config.eof_settings()
@@ -474,6 +534,9 @@ def main(argv: list[str] | None = None) -> None:
         "season": season.key,
         "target": args.target,
         "target_months": list(targets[args.target]),
+        "season_targets": {k: list(v) for k, v in targets.items()},
+        "season_start_months": list(season.start_months),
+        "data_sources": data_sources(pool, definitions, predictor_config["fields"]),
         "season_year": args.year,
         "start_month": start_month,
         "issue": issue_key,
@@ -491,6 +554,7 @@ def main(argv: list[str] | None = None) -> None:
         },
     }
     meta = write_outputs(fields, out, maps, context)
+    write_outline(domain, root)
     fit_record = record(issue, names, detrend, settings, context)
     fit_record.pop("held_out_year")
     fit_record["season_year"] = args.year

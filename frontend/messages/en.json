@@ -1,0 +1,148 @@
+{
+  "common": {
+    "to": "to"
+  },
+  "names": {
+    "countries": {
+      "ethiopia": "Ethiopia"
+    },
+    "seasons": {
+      "belg": "Belg"
+    },
+    "languages": {
+      "en": "English"
+    }
+  },
+  "header": {
+    "skip": "Skip to content",
+    "nav": "Main",
+    "outlook": "Outlook",
+    "maps": "Maps",
+    "method": "Method",
+    "data": "Data",
+    "country": "Country",
+    "season": "Season",
+    "language": "Language",
+    "themeToLight": "Switch to the light theme",
+    "themeToDark": "Switch to the dark theme"
+  },
+  "status": {
+    "demonstration": "Demonstration only: a test of the system, not an official forecast.",
+    "notPublished": "No forecast has been published yet.",
+    "notPublishedHint": "The outlook appears here once the first forecast is issued.",
+    "loadFailed": "The forecast could not be loaded. Please try again later.",
+    "redirecting": "Opening the latest outlook…",
+    "choose": "Choose an outlook"
+  },
+  "hero": {
+    "title": "Rainfall outlook for the {season} season in {country}",
+    "issued": "Issued {date}",
+    "openMap": "Open the map"
+  },
+  "outlook": {
+    "heading": "Latest outlook",
+    "wholeSeason": "Whole season, {months}",
+    "subSeason": "{months}",
+    "explain": "Share of the country where each outcome is most likely.",
+    "drier": "Drier than usual",
+    "normal": "Near normal",
+    "wetter": "Wetter than usual",
+    "noForecast": "No reliable forecast",
+    "outsideSeason": "Outside the season (too dry)",
+    "lessThanOne": "under 1%"
+  },
+  "reliable": {
+    "heading": "How reliable it is",
+    "text": "In past years this forecast did better than the usual rainfall over {reliable} of the country. Over the rest it did not. Those places are grey on the maps and get no forecast.",
+    "link": "See the reliability map"
+  },
+  "about": {
+    "heading": "About the outlook",
+    "text": "This site shows the chances that the coming rainy season will be drier, near normal or wetter than usual, for every place in {country}, on squares about 28 km across. A new outlook is planned each month from {first} to {last}."
+  },
+  "mapsShow": {
+    "heading": "What the maps show",
+    "outlook": "Rainfall outlook",
+    "outlookText": "Expected rainfall as a share of a normal season.",
+    "chances": "Chances maps",
+    "chancesText": "The chance of a drier, a normal or a wetter season at each place.",
+    "reliability": "Reliability map",
+    "reliabilityText": "How well the forecast did in past years. Grey places have no reliable forecast.",
+    "location": "Your location",
+    "locationText": "Tap any place on the map to read its values."
+  },
+  "data": {
+    "heading": "Data sources",
+    "chirps": "CHIRPS: observed rainfall since 1981.",
+    "ersst": "NOAA ERSST: observed ocean surface temperatures.",
+    "era5": "ERA5: observed winds and air pressure.",
+    "boundary": "Border: geoBoundaries, under the Open Database License."
+  },
+  "method": {
+    "heading": "Method in brief",
+    "eof_baseline": {
+      "step1": "We learn from the past. The rainfall of {count} seasons, {first} to {last}, is compared with ocean temperatures, winds and air pressure in the month before each forecast.",
+      "step2": "We turn the patterns found into the chance of a drier, a normal or a wetter season than in {refFirst} to {refLast}.",
+      "step3": "We test the forecast on past years it did not see, and grey out the places where it did no better than the usual rainfall."
+    },
+    "link": "Read the full method"
+  },
+  "footer": {
+    "issued": "Issued {date}.",
+    "method": "Full method"
+  },
+  "map": {
+    "title": "Forecast map: {season} season in {country}",
+    "issued": "Issued {date}",
+    "target": "Part of season",
+    "wholeSeason": "Whole season, {months}",
+    "layer": "Map",
+    "layers": {
+      "outlook": "Rainfall outlook",
+      "prob_below": "Chance of a drier season",
+      "prob_near": "Chance of a normal season",
+      "prob_above": "Chance of a wetter season",
+      "skill": "Reliability"
+    },
+    "legend": {
+      "outlook": "Expected rainfall, % of normal",
+      "prob_below": "Chance of a drier than usual season, %",
+      "prob_near": "Chance of a near normal season, %",
+      "prob_above": "Chance of a wetter than usual season, %",
+      "skill": "Skill score (RPSS): 0 is no better than the usual rainfall, 1 is perfect"
+    },
+    "below": "under {value}",
+    "above": "{value} or more",
+    "between": "{low} to {high}",
+    "noForecast": "No reliable forecast",
+    "outsideSeason": "Outside the season (too dry)",
+    "loading": "Loading the map…",
+    "notConfigured": "The map files are not configured for this site.",
+    "description": "Map of {layer} for {country}. Over {forecast} of the country there is a forecast; over {noForecast} there is no reliable forecast.",
+    "attribution": "Border: geoBoundaries (ODbL)",
+    "tapHint": "Tap or click a place to read its values.",
+    "back": "Back to the outlook"
+  },
+  "point": {
+    "heading": "At {lat}, {lon}",
+    "close": "Close",
+    "loading": "Loading the values… The service can take up to a minute to wake up.",
+    "failed": "The values could not be loaded.",
+    "notConfigured": "Point values are not available on this site.",
+    "outsideCountry": "This place is outside the country of this forecast.",
+    "outsideSeason": "This place is too dry in this season for a forecast.",
+    "noForecast": "No reliable forecast here: in past years the forecast did no better than the usual rainfall.",
+    "mostLikely": "Most likely: {category}",
+    "chances": "Chances",
+    "drier": "Drier than usual",
+    "normal": "Near normal",
+    "wetter": "Wetter than usual",
+    "outlook": "Expected rainfall",
+    "outlookValue": "{percent} of normal ({median} mm)",
+    "normalRain": "Normal rainfall",
+    "normalValue": "{value} mm",
+    "range": "Normal range",
+    "rangeValue": "{low} to {high} mm",
+    "skill": "Skill score (RPSS)"
+  }
+}

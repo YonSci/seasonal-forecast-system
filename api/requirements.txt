@@ -1,0 +1,5 @@
+# The API only: no modelling packages (CLAUDE.md, rule 8).
+fastapi
+uvicorn
+orjson
+duckdb

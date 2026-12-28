@@ -24,3 +24,35 @@ jobs:
 
       - name: Test
         run: uv run pytest
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Type check
+        run: npm run typecheck
+
+      # No forecast is published in CI: the build must still succeed and the
+      # pages say that nothing is published yet.
+      - name: Build
+        run: npm run build
+
+      - name: Check the not-published pages
+        run: grep -q "No forecast has been published yet." out/en/index.html

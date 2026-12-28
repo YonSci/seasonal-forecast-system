@@ -15,12 +15,15 @@
 fields:
   ersst:
     dataset: NOAA ERSST v5, monthly, 2 degree
+    source: ersst                  # data source code, for the published metadata
     variable: sst
   era5_u:
     dataset: ERA5 monthly averaged reanalysis, pressure levels
+    source: era5                   # data source code, for the published metadata
     variable: u
   era5_msl:
     dataset: ERA5 monthly averaged reanalysis, single levels
+    source: era5                   # data source code, for the published metadata
     variable: msl
   era5_area: {north: 50, west: -20, south: -30, east: 110}   # download area; holds every ERA5 box
 

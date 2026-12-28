@@ -1,0 +1,90 @@
+@import "tailwindcss";
+
+/* Theme tokens from "Landing page design requirements" in docs/methodology.md.
+   They are defined here once; components use the utilities, never the values.
+   Tailwind 4 keeps its theme in this file (@theme), not in a JavaScript file. */
+
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+@theme {
+  --color-bg: #fafaf7;
+  --color-surface: #ffffff;
+  --color-text: #14201b;
+  --color-muted: #55635c;
+  --color-border: #e2e6e0;
+  --color-accent: #0f766e;
+  --color-wetter: #0f766e;
+  --color-normal: #6b7280;
+  --color-drier: #b45309;
+  --color-no-forecast: #c9cfcb;
+
+  /* Map overlays. The map layers keep their colours in both themes, with the
+     light-theme grey (decision of 2026-12-25), so the hatch over the grey and
+     the outlines stay the same too. */
+  --color-map-hatch: #55635c;
+  --color-map-border: #14201b;
+  --color-map-dry-outline: #55635c;
+
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-ethiopic: var(--font-noto-ethiopic), var(--font-inter), sans-serif;
+
+  --radius-card: 12px;
+  --breakpoint-sm: 640px;
+  --breakpoint-lg: 1024px;
+  --container-content: 1120px;
+}
+
+[data-theme="dark"] {
+  --color-bg: #0e1512;
+  --color-surface: #16201c;
+  --color-text: #e8efea;
+  --color-muted: #9db0a6;
+  --color-border: #26332d;
+  --color-accent: #2dd4bf;
+  --color-wetter: #2dd4bf;
+  --color-normal: #9ca3af;
+  --color-drier: #f59e0b;
+  --color-no-forecast: #3a4741;
+  --color-map-border: #e8efea;
+}
+
+html {
+  background: var(--color-bg);
+  color: var(--color-text);
+  font-family: var(--font-sans);
+  -webkit-text-size-adjust: 100%;
+}
+
+html[lang="am"],
+html[lang="ti"] {
+  font-family: var(--font-ethiopic);
+  line-height: 1.75;
+}
+
+body {
+  font-size: 1rem;
+  line-height: 1.6;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+:focus-visible {
+  outline: 3px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}
+
+/* The map control strings come from the translation files, not from MapLibre. */
+.maplibregl-ctrl-attrib {
+  font-family: var(--font-sans);
+}

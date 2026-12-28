@@ -253,6 +253,9 @@ def predictor_settings(config_dir: Path | None = None) -> dict:
     for key in ("fields", "predictors", "pools"):
         if key not in content:
             raise ConfigError(f"predictors.yaml has no '{key}' section.")
+    for key, entry in content["fields"].items():
+        if "dataset" in entry and not entry.get("source"):
+            raise ConfigError(f"Field '{key}' has no 'source' code.")
     for key, entry in content["predictors"].items():
         status = entry.get("status")
         if status not in ("published", "project definition"):

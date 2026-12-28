@@ -1,0 +1,198 @@
+"""The read-only API over published forecasts, on a forecast published from the sample."""
+
+import importlib
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import polars as pl
+import pytest
+from fastapi.testclient import TestClient
+from test_publish import issue_2004, sample, skill_score
+
+from seasonal import config
+from seasonal.outputs import publish
+
+ROOT = Path(__file__).resolve().parents[1]
+BASE = "/v1/forecasts/dom/test/2004-01/season"
+# The pipeline package and its numerical stack; the API must load none of them.
+BANNED = (
+    "seasonal",
+    "xarray",
+    "rasterio",
+    "dask",
+    "sklearn",
+    "xeofs",
+    "xskillscore",
+    "zarr",
+    "polars",
+    "pandas",
+    "numba",
+    "numpy",
+    "pyarrow",
+)
+
+
+@pytest.fixture(scope="module")
+def published(tmp_path_factory) -> Path:
+    """A data folder holding one demonstration forecast of the sample."""
+    data = tmp_path_factory.mktemp("data")
+    root = data / "outputs" / "published"
+    _, cells, _, _, _, country = sample()
+    fields = publish.build_fields(issue_2004(), cells, country, skill_score(cells), 0.0)
+    out = publish.published_dir(root, "dom", "test", "2004-01", "season")
+    context = {
+        "status": "demonstration",
+        "model": publish.MODEL,
+        "domain": "dom",
+        "season": "test",
+        "target": "season",
+        "season_year": 2004,
+        "start_month": 1,
+        "issue": "2004-01",
+    }
+    publish.write_outputs(fields, out, config.map_settings(), context)
+    publish.update_catalog(root)
+    return data
+
+
+@pytest.fixture
+def client(published, monkeypatch):
+    monkeypatch.setenv("SEASONAL_DATA_DIR", str(published))
+    from api import main
+
+    return TestClient(main.app)
+
+
+def _points(published: Path) -> pl.DataFrame:
+    return pl.read_parquet(
+        published / "outputs/published/dom/test/2004-01/season/points.parquet"
+    )
+
+
+def test_health_and_catalog(client, published):
+    assert client.get("/health").json() == {"status": "ok"}
+    response = client.get("/v1/catalog")
+    assert response.status_code == 200
+    stored = json.loads((published / "outputs/published/catalog.json").read_text())
+    assert response.json() == stored
+    assert [f["path"] for f in stored["forecasts"]] == ["dom/test/2004-01/season"]
+    assert response.headers["cache-control"].startswith("public")
+
+
+def test_missing_data_folder_names_the_variable(monkeypatch):
+    monkeypatch.delenv("SEASONAL_DATA_DIR", raising=False)
+    from api import main
+
+    response = TestClient(main.app).get("/v1/catalog")
+    assert response.status_code == 503
+    assert "SEASONAL_DATA_DIR" in response.json()["detail"]
+
+
+def test_forecast_metadata_is_served_as_stored(client, published):
+    response = client.get(BASE)
+    assert response.status_code == 200
+    stored = published / "outputs/published/dom/test/2004-01/season/metadata.json"
+    assert response.json() == json.loads(stored.read_text())
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/v1/forecasts/dom/test/2004-02/season",
+        "/v1/forecasts/dom/other/2004-01/season",
+        "/v1/forecasts/dom/test/2004-01/..",
+        "/v1/forecasts/dom/test/2004-01/%2E%2E",
+        "/v1/forecasts/dom/test/2004-01/season%2F..%2F..",
+    ],
+)
+def test_only_catalogued_forecasts_are_opened(client, path):
+    response = client.get(path)
+    assert response.status_code == 404
+
+
+def test_point_returns_the_row_of_the_cell(client, published):
+    """Every cell of the country, queried at its centre and near a corner."""
+    points = _points(published)
+    res = 1.0  # the sample grid
+    for row in points.iter_rows(named=True):
+        for d_lat, d_lon in ((0.0, 0.0), (0.49 * res, -0.49 * res)):
+            r = client.get(
+                f"{BASE}/point",
+                params={"lat": row["lat"] + d_lat, "lon": row["lon"] + d_lon},
+            )
+            assert r.status_code == 200
+            body = r.json()
+            assert body["cell"] == {"lat": row["lat"], "lon": row["lon"]}
+            assert body["status"] == row["status"]
+            assert body["most_likely"] == row["most_likely"]
+            assert body["status_of_forecast"] == "demonstration"
+            for column in publish.POINT_COLUMNS:
+                assert body["values"][column] == row[column]
+
+
+def test_point_withholds_the_forecast_where_there_is_none(client, published):
+    points = _points(published)
+    grey = points.filter(pl.col("status") == "no_reliable_forecast").row(0, named=True)
+    body = client.get(
+        f"{BASE}/point", params={"lat": grey["lat"], "lon": grey["lon"]}
+    ).json()
+    assert body["status"] == "no_reliable_forecast"
+    assert body["most_likely"] is None
+    for column in publish.WITHHELD:
+        if column in body["values"]:
+            assert body["values"][column] is None
+    assert body["values"]["rpss"] == grey["rpss"]  # the skill is still shown
+
+
+def test_point_outside_the_country_and_outside_the_grid(client, published):
+    inside = {(r["lat"], r["lon"]) for r in _points(published).iter_rows(named=True)}
+    # the sample grid's south-west cell lies outside the sample country
+    assert (3.5, 33.5) not in inside
+    body = client.get(f"{BASE}/point", params={"lat": 3.5, "lon": 33.5}).json()
+    assert body["status"] == "outside_country" and body["values"] is None
+    for lat, lon in ((2.9, 40.0), (15.1, 40.0), (9.0, 32.9), (9.0, 48.1)):
+        r = client.get(f"{BASE}/point", params={"lat": lat, "lon": lon})
+        assert r.status_code == 404 and r.json()["detail"] == "outside_grid"
+    # the north and east edges belong to the last row and column
+    body = client.get(f"{BASE}/point", params={"lat": 15.0, "lon": 48.0}).json()
+    assert body["cell"] == {"lat": 14.5, "lon": 47.5}
+    r = client.get(f"{BASE}/point", params={"lat": "x", "lon": 40})
+    assert r.status_code == 422
+
+
+def test_cors_allows_only_the_configured_origins(published, monkeypatch):
+    monkeypatch.setenv("SEASONAL_DATA_DIR", str(published))
+    monkeypatch.setenv(
+        "SEASONAL_API_CORS_ORIGINS", "http://localhost:3000, https://a.example"
+    )
+    from api import main
+
+    try:
+        app = importlib.reload(main).app
+        c = TestClient(app)
+        ok = c.get("/v1/catalog", headers={"Origin": "https://a.example"})
+        assert ok.headers["access-control-allow-origin"] == "https://a.example"
+        other = c.get("/v1/catalog", headers={"Origin": "https://b.example"})
+        assert "access-control-allow-origin" not in other.headers
+    finally:
+        monkeypatch.delenv("SEASONAL_API_CORS_ORIGINS")
+        importlib.reload(main)
+
+
+def test_api_imports_no_pipeline_or_numerical_package():
+    """CLAUDE.md, rule 8: the API must not import the pipeline's heavy dependencies."""
+    code = (
+        "import json, sys; import api.main; "
+        f"banned = {BANNED!r}; "
+        "print(json.dumps(sorted({m.split('.')[0] for m in sys.modules} & set(banned))))"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert json.loads(result.stdout.strip().splitlines()[-1]) == []
