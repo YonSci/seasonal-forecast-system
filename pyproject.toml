@@ -47,6 +47,8 @@ extend-exclude = ["notebooks", "frontend"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# The repository root, so the tests can import the api package (not installed).
+pythonpath = ["."]
 # Warnings fail the tests, except one raised inside flox's own import code
 # (np.timedelta64("NaT") without a unit), which this project cannot change.
 filterwarnings = [
