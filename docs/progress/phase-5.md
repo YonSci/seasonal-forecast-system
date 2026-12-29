@@ -1,6 +1,6 @@
 # Phase 5: end-to-end slice for the whole season
 
-Status: **done, for review.** Part A (the pipeline's published outputs) was reviewed and committed as `53f7315` on 2026-12-25, with CI passing on Linux. Part B (the API and the map on the frontend) is below and not yet committed. The map shows in the browser from the stored output: section 3 has the screenshots.
+Status: **done, for review.** Part A (the pipeline's published outputs) was reviewed and committed as `53f7315` on 2026-12-25, with CI passing on Linux. Part B (the API and the map on the frontend) was committed as `0d051c4` on 2026-12-28, with the CI fix `3e549c4`; CI passes on Linux for both jobs. The map shows in the browser from the stored output: section 3 has the screenshots.
 
 Decisions of 2026-12-25 used here:
 - the map shows a **2026 demonstration**: the January 2026 issue as it would have been made, labelled a demonstration and not archived as an issued forecast;
@@ -229,6 +229,35 @@ tests/test_publish.py::test_data_sources_are_codes_of_the_pool_fields PASSED
 ```
 
 The status-outline test is from part A; the `-k` filter matched it too.
+
+**CI on GitHub Actions (Linux).** The first run, for `0d051c4` (run 52268782031), failed: 117 passed, 2 failed and 10 errors, all in `tests/test_api.py`, with `ModuleNotFoundError: No module named 'api'`. Locally the suite had been run as `python -m pytest`, which puts the working folder on Python's path; CI runs `pytest`, which does not. The fix `3e549c4` adds `pythonpath = ["."]` to the pytest settings in `pyproject.toml`. Run locally the way CI runs it:
+
+```
+> pytest -q
+129 passed in 128.88s (0:02:08)
+```
+
+The long time came from load on this machine at that moment; CI ran the same suite in 28 s. For `3e549c4`, run 52271309569, workflow `tests`: `completed success`.
+- **Job `test`:** 47 s, `129 passed in 28.24s`.
+- **Job `frontend`:** 31 s. Lint, typecheck and the build pass ("Compiled successfully in 2.5s"), and the empty-catalog page contains "No forecast has been published yet.".
+
+**The demonstration after the commit.** It was rerun on `0d051c4`, so the outputs record committed code:
+
+```
+> python -m seasonal.outputs.publish --domain ethiopia --season belg --target season --year 2026 --status demonstration
+wrote D:\seasonal_forecast_system\data\outputs\published\ethiopia\belg\2026-01\season
+demonstration 2026-01 season: trained [1981, 2025], terciles [1991, 2020], 4 components
+cells: {'outside_season': 1, 'no_reliable_forecast': 749, 'forecast': 725}
+share of the country: below 0.048, near 0.024, above 0.419, no_reliable_forecast 0.509, outside_season 0.001
+catalog: 1 forecast(s)
+run time 159.2 s
+```
+
+Against the run before the commit:
+- `metadata.json` differs only in `created_utc` and in `code_commit`, which is now `0d051c404d454b6916d70ed2181622c3f161c00f` with no uncommitted changes.
+- `points.parquet` and `outline.geojson` are byte-identical (SHA-256 checked).
+- The later commit `3e549c4` changes only the pytest settings, so the pipeline code is unchanged.
+- The long run time is the same machine load.
 
 **The import test** starts a fresh Python process, imports `api.main`, and checks that none of these was loaded: `seasonal`, xarray, rasterio, dask, scikit-learn, xeofs, xskillscore, zarr, polars, pandas, numba, numpy, pyarrow. Run by hand, the API process loads duckdb, orjson, pydantic and starlette, and not numpy.
 
@@ -524,8 +553,6 @@ Part B:
 - **Languages:** Amharic, its Ethiopian calendar and the other three languages.
 - **The hero map preview and the sharing image.**
 - **Lighthouse:** not run.
-- **The CI run of part B:** it has not happened, because part B is not committed.
-- **Code commit in the outputs.** The demonstration was rerun during part B to write the outline and the new metadata fields, so it again records `6bb9559... (uncommitted changes)`. A rerun after the commit takes about 30 s.
 - **A real January 2027 issue.** The December 2026 ERSST and ERA5 arrive about 6 to 10 January, and the ERA5 download needs your approval.
 - **Issued forecasts** and the archive that is never recomputed: phase 8. Today only the refusal to overwrite a non-demonstration forecast exists, tested by hand-editing the status.
 - **COG validation** was checked through GDAL's `LAYOUT=COG` tag, not with GDAL's `validate_cloud_optimized_geotiff.py`, which needs the GDAL Python bindings.
