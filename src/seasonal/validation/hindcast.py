@@ -133,9 +133,16 @@ def run(
 
 
 def to_dataset(
-    results: dict[int, dict], cells: Cells, totals_mm: np.ndarray
+    results: dict[int, dict],
+    cells: Cells,
+    totals_mm: np.ndarray,
+    known_mm: np.ndarray | None = None,
 ) -> xr.Dataset:
-    """(year, lat, lon) hindcast with the observed totals and categories beside it."""
+    """(year, lat, lon) hindcast with the observed totals and categories beside it.
+
+    known_mm (year, cell), for an issue with an observed part: the rainfall of
+    the months already measured, included in totals_mm.
+    """
     years = np.array(sorted(results), dtype=int)
     stack = {k: np.stack([results[y][k] for y in years]) for k in ARRAYS}
     lead = {"year": years}
@@ -161,6 +168,8 @@ def to_dataset(
         }
     )
     ds["observed_category"].attrs["flag_meanings"] = "0 below, 1 near, 2 above normal"
+    if known_mm is not None:
+        ds["known_mm"] = grid(known_mm)
     return ds.astype("float32")
 
 

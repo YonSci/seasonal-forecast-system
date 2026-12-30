@@ -57,7 +57,25 @@ The total is about 1.4 GB. "Checked" means the size was read from the server's r
 - **Licence:** Open Data Commons Open Database License 1.0, as for ADM0.
 - **Purpose:** the two rainfall regimes for reporting skill (decision of 2026-12-24): a cell belongs to a regime when at least half its area lies in the regime's zones.
 
+## 6. C3S seasonal rainfall, every current system (approved 2026-12-30, phase 7)
+
+- **Source:** Climate Data Store dataset `seasonal-monthly-single-levels`, product `monthly_mean`, variable `total_precipitation`, GRIB.
+- **Systems:** the system that issued the 2026 forecast for each start month, from the catalogue of 2026-12-30; listed in `config/models.yaml` under `c3s.systems`. ECMWF 51, Météo-France 9, UK Met Office (604 for January and February, 605 for March, 610 for April and May), DWD 22, CMCC 4, NCEP 2, JMA (3 for January, 4 for February to May), ECCC 4 and ECCC 5, BoM 2.
+- **Start months:** January to May. **Leads:** the season months still to come: February to May from a January start, and from a later start the start month and the rest.
+- **Years:** the hindcast years 1993 to 2016 in one request and the real-time years from 2017 in another, per system and start month, as the catalogue offers them. The UK Met Office January hindcast starts in 1994. Several systems have no real-time years before their own introduction.
+- **Members:** all.
+- **Area:** the domain with a 2 degree margin, 1 to 17 N and 31 to 50 E, on the systems' 1 degree grid.
+- **Requests:** 100. **Size estimate, not checked:** about 250 MB.
+- **Checks:** every requested year and lead is present in the file, each with the same number of members; a file that fails is kept aside as `.rejected` and not used. Each receipt records the request, the member counts and the SHA-256. The catalogue used is saved as `data/raw/c3s/catalogue_<date>.json`.
+
+## 7. ECMWF forecast SST (approved 2026-12-30, phase 7)
+
+- **Source:** the same dataset, variable `sea_surface_temperature`, ECMWF system 51 only (`c3s.sst_systems`). The other systems' SST is not used by any stage.
+- **Start months, leads, years, members:** as section 6.
+- **Area:** 30 S to 45 N, 0 to 80 W across the date line: every SST predictor box and the CCA field.
+- **Requests:** 10. **Size estimate, not checked:** about 1.5 GB.
+
 ## Not in this list
 
-- The C3S downloads for phase 7.
+- C3S SST from systems other than ECMWF.
 - Any variable not named in the methodology.

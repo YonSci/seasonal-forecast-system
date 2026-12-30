@@ -272,6 +272,29 @@ What this shows:
 - **Late issues:** with most of the target observed (whole season and April to May from May) the two are equal within 0.01.
 - **Neither has useful skill before any month is observed:** country RPSS is 0.03 or less, except CCA's whole season from February.
 
+### Answers implemented (2026-12-30, after the part B commit)
+
+My answers to open questions 1 to 5 and 8, implemented at your request and awaiting your review; recorded in the methodology as proposals.
+
+- **Question 1, skill against the months already measured.** Every hindcast with an observed part was rescored from its cache (46 of 46 years each, nothing refitted) and now has `rpss_added`. Country averages over 1981 to 2026, and cells with a reliable forecast out of the forecast area:
+
+| Model | Target | Start | RPSS | RPSS added | Cells reliable before | After |
+| --- | --- | --- | --- | --- | --- | --- |
+| EOF baseline | season | 3 | 0.009 | −0.040 | 672 of 1474 | 241 |
+| EOF baseline | season | 4 | 0.190 | −0.047 | 1283 of 1474 | 203 |
+| EOF baseline | season | 5 | 0.493 | 0.022 | 1474 of 1474 | 1044 |
+| EOF baseline | FM | 3 | 0.098 | −0.034 | 998 of 1157 | 219 |
+| EOF baseline | AM | 5 | 0.343 | 0.013 | 1474 of 1475 | 943 |
+| CCA | season | 3 | 0.062 | 0.016 | 1237 of 1474 | 946 |
+| CCA | season | 4 | 0.227 | 0.001 | 1424 of 1474 | 765 |
+| CCA | season | 5 | 0.485 | 0.007 | 1474 of 1474 | 782 |
+| CCA | FM | 3 | 0.083 | −0.051 | 966 of 1157 | 172 |
+| CCA | AM | 5 | 0.339 | 0.008 | 1474 of 1475 | 783 |
+
+  Most of the skill these issues showed came from the months already measured. No cell had an undefined `rpss_added`. The five 2026 issues were republished: the five forecasts with an observed part now mask with `rpss_added` (`skill_mask.score` in their metadata), the eight others with `rpss` as before. The whole season from the April issue is now grey over 86% of the country; from the May issue over 29%. Script and log: `data/outputs/logs/phase6_added_skill.sh` and `.log`; one CCA run (season, start 4) failed at start-up with a MemoryError while other programs held the machine's memory, and passed when rerun from its cache with the same scores.
+- **Questions 2 to 5 and 8:** see section 5. The built home page of the May issue reads: "The rainfall of February to April is already measured. In past years, the forecast for May did better than that measured rainfall plus the usual rainfall of May over 71% of the country."
+- **Tests:** 5 new (reference by hand, the held-out year never in its own reference, a forecast equal to the reference scores zero, publish picks `rpss_added`, the monthly run reruns every forecast target's hindcast).
+
 ## 4. Deviations from the methodology
 
 Checked section by section.
@@ -306,17 +329,21 @@ Checked section by section.
    - (a) keep the rule as written;
    - (b) score against observed part + climatology, and grey where the model does not beat that;
    - (c) publish both scores, and mask with (b).
-2. **Deterministic centre with an observed part:** √(known + clip(centre, 0)²), as in section 4. Approve, or name another.
+
+   **Answered 2026-12-30, my proposal, implemented at your request; awaiting review:** (c). Each hindcast with an observed part now also has `rpss_added`, the RPSS against the measured months plus the climatology of the months remaining (training years only). The mask, the skill layer and the reliability text use it; the plain RPSS stays in `skill.json`. See "Answers implemented" in section 3.
+2. **Deterministic centre with an observed part:** √(known + clip(centre, 0)²), as in section 4. Approve, or name another. **Answered 2026-12-30, my proposal, implemented at your request; awaiting review:** kept as it is; written into the methodology under Validation.
 3. **Home page wording at later issues.** Two sentences need a decision:
    - "How reliable it is" reports the whole-season skill, which for the April and May issues is mostly the observed part (see 1);
    - "About the outlook" speaks of "the coming rainy season" when most of it has fallen.
 
    Should these sentences change with the issue, for example "Includes the rainfall already measured…"?
-4. **Stale hindcasts.** `run_monthly` runs a hindcast only when its files are missing. A hindcast fitted on older code or configuration would be reused. Proposal: always call `run_skill`; when its cache fingerprint matches, it rescores in seconds, and when it doesn't, it refits.
-5. **Recording the commit:** done for part A (`6f70889`) and for part B (`1d80ead`, all 13 CCA hindcasts). Each is a rescore from the cache after a commit; should that step become part of the commit routine, or of the monthly run (see 4)?
+
+   **Answered 2026-12-30, my proposal, implemented at your request; awaiting review:** yes. "How reliable it is" names the months measured and speaks of what the forecast of the months remaining adds; "About the outlook" speaks of "this year's rainy season" and says the later outlooks count the rainfall already measured. The skill legend and the point panel say the same for such an issue. English only, 4 new strings and 1 changed.
+4. **Stale hindcasts.** `run_monthly` runs a hindcast only when its files are missing. A hindcast fitted on older code or configuration would be reused. Proposal: always call `run_skill`; when its cache fingerprint matches, it rescores in seconds, and when it doesn't, it refits. **Answered 2026-12-30, my proposal, implemented at your request; awaiting review:** done: `run_monthly` calls `run_skill` for every forecast target.
+5. **Recording the commit:** done for part A (`6f70889`) and for part B (`1d80ead`, all 13 CCA hindcasts). Each is a rescore from the cache after a commit; should that step become part of the commit routine, or of the monthly run (see 4)? **Answered 2026-12-30, my proposal, implemented at your request; awaiting review:** the monthly run (see 4); every run records its own commit.
 6. **The CCA observed-part rule:** the same as the EOF baseline's, applied to CCA unchanged. **Answered 2026-12-30: keep it;** recorded in the methodology under "Issues with an observed part".
 7. **CCA ahead of the EOF baseline** in 7 of 13 cases on RPSS, notably April to May, where the EOF baseline is negative. Nothing changes now, since the published model stays the EOF baseline. It matters for phase 7, whose hybrid is built on the EOF baseline as "the" statistical model. Should phase 7 also try CCA as the statistical part? **Answered 2026-12-30: yes;** phase 7 builds the hybrid with each and scores both, recorded under "Stage 3: Hybrid". Which one is published is a new open decision in the methodology.
-8. **The preliminary label's wording:** "The rainfall of {months} is a first estimate and may change." I chose "first estimate" over "preliminary" as plainer language. Change it if you prefer.
+8. **The preliminary label's wording:** "The rainfall of {months} is a first estimate and may change." I chose "first estimate" over "preliminary" as plainer language. Change it if you prefer. **Answered 2026-12-30, my proposal, implemented at your request; awaiting review:** keep "first estimate"; the methodology's Label now says so.
 9. **Still open from earlier phases:**
    - phase 5: the home wording in `en.json`, a keyboard way to choose a place on the map, the screenshot test in CI;
    - phase 4: Guji and the Oromia special zones, 64 against 74 ADM2 zones, approval of the ADM2 download.

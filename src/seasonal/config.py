@@ -359,6 +359,64 @@ def cca_settings(config_dir: Path | None = None) -> CcaSettings:
     return s
 
 
+@dataclass(frozen=True)
+class C3sSystem:
+    key: str  # this project's name for it, e.g. eccc_4
+    centre: str  # Climate Data Store originating_centre
+    systems: dict[int, str]  # start month -> system version
+
+
+@dataclass(frozen=True)
+class C3sSettings:
+    dataset: str
+    rainfall_margin: float
+    sst_area: dict[str, float]
+    sst_systems: tuple[str, ...]
+    systems: dict[str, C3sSystem]
+    pool_half_width: int
+
+
+def c3s_settings(config_dir: Path | None = None) -> C3sSettings:
+    """The c3s section of models.yaml."""
+    content = _read_yaml("models.yaml", config_dir)
+    try:
+        m = content["c3s"]
+        centres = m.get("centres") or {}
+        systems = {
+            str(key): C3sSystem(
+                key=str(key),
+                centre=str(centres.get(key, key)),
+                systems={int(month): str(v) for month, v in by_month.items()},
+            )
+            for key, by_month in m["systems"].items()
+        }
+        s = C3sSettings(
+            dataset=str(m["dataset"]),
+            rainfall_margin=float(m["rainfall_margin"]),
+            sst_area={
+                k: float(m["sst_area"][k]) for k in ("south", "north", "west", "east")
+            },
+            sst_systems=tuple(str(v) for v in m["sst_systems"]),
+            systems=systems,
+            pool_half_width=int(m["pool_half_width"]),
+        )
+    except (KeyError, TypeError, ValueError, AttributeError) as e:
+        raise ConfigError(f"models.yaml c3s is incomplete or invalid: {e!r}") from e
+    if s.pool_half_width < 0:
+        raise ConfigError("models.yaml c3s.pool_half_width must be 0 or more.")
+    unknown = set(s.sst_systems) - set(s.systems)
+    if unknown:
+        raise ConfigError(
+            f"models.yaml c3s.sst_systems not in c3s.systems: {sorted(unknown)}"
+        )
+    for sys_ in s.systems.values():
+        if not sys_.systems or not all(1 <= mo <= 12 for mo in sys_.systems):
+            raise ConfigError(
+                f"models.yaml c3s.systems.{sys_.key}: start months must be 1 to 12."
+            )
+    return s
+
+
 SKILL_SCORES = ("rpss", "rmsess", "acc")
 SKILL_PERIODS = ("all", "hindcast_period")
 

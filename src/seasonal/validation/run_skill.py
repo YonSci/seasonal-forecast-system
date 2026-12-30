@@ -79,15 +79,17 @@ def score_period(
     cells_ds: xr.Dataset,
     areas: dict[str, xr.DataArray],
     years: np.ndarray,
+    reference: xr.DataArray | None = None,
 ) -> tuple[xr.Dataset, dict]:
     sub = flat.sel(year=years)
     clim = climatology.sel(year=years)
+    ref = None if reference is None else reference.sel(year=years)
     probs = xr.concat(
         [sub["prob_below"], sub["prob_near"], sub["prob_above"]], dim="category"
     ).transpose("year", "cell", "category")
     observed = np.sqrt(sub["observed_mm"])
     cat = sub["observed_category"]
-    scores = skill.cell_scores(sub["centre_sqrt"], observed, clim, probs, cat)
+    scores = skill.cell_scores(sub["centre_sqrt"], observed, clim, probs, cat, ref)
     p_one = one_sided_p(scores["acc"], scores["acc_p_value"])
     summary = {
         "years": [int(years[0]), int(years[-1])],
@@ -96,12 +98,20 @@ def score_period(
         "cells_rpss_negative": int((scores["rpss"] < 0).sum()),
         "cells_rmsess_negative": int((scores["rmsess"] < 0).sum()),
         "cells_acc_significant_5pct_one_sided": int((p_one < ACC_ALPHA).sum()),
+        **(
+            {}
+            if ref is None
+            else {
+                "cells_rpss_added_negative": int((scores["rpss_added"] < 0).sum()),
+                "cells_rpss_added_undefined": int(scores["rpss_added"].isnull().sum()),
+            }
+        ),
         "areas": {},
         "reliability": {},
     }
     for name, member in areas.items():
         summary["areas"][name] = skill.area_scores(
-            sub["centre_sqrt"], observed, clim, probs, cat, cells_ds, member
+            sub["centre_sqrt"], observed, clim, probs, cat, cells_ds, member, ref
         )
         summary["reliability"][name] = skill.reliability(probs, cat, member)
     scores["acc_p_value_one_sided"] = p_one
@@ -122,11 +132,23 @@ def evaluate(
     """
     flat = hindcast.flat(ds, cells)
     climatology = skill.loo_climatology(np.sqrt(flat["observed_mm"]))
+    reference = (
+        None
+        if "known_mm" not in flat
+        else skill.observed_part_reference(
+            flat["known_mm"],
+            flat["observed_mm"],
+            flat["tercile_lower_mm"],
+            flat["tercile_upper_mm"],
+        )
+    )
     cells_ds = xr.Dataset(coords={"lat": ("cell", cells.lat)})
     members = {k: xr.DataArray(v, dims="cell") for k, v in areas.items()}
     out = {}
     for name, yrs in periods.items():
-        scores, summary = score_period(flat, climatology, cells_ds, members, yrs)
+        scores, summary = score_period(
+            flat, climatology, cells_ds, members, yrs, reference
+        )
         grid = xr.Dataset(
             {v: cells.grid(scores[v].values, {}) for v in scores.data_vars}
         ).astype("float32")
@@ -228,7 +250,7 @@ def main(argv: list[str] | None = None) -> None:
 
     out = output_dir(args.model, domain.key, season.key, args.target, start_month)
     results = hindcast.run(fn, years, out / "cache", key, workers=args.workers)
-    ds = hindcast.to_dataset(results, cells, target_mm)
+    ds = hindcast.to_dataset(results, cells, target_mm, known)
     ds.attrs = {
         "model": args.model,
         "domain": domain.key,

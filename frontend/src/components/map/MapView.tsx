@@ -6,7 +6,7 @@ import { usePathname, useSearchParams } from "next/navigation";
 import { useCallback, useState } from "react";
 import { LAYER_ORDER, WHOLE_SEASON } from "@/config/site";
 import { monthSpan, sharePercent } from "@/lib/format";
-import { isObserved } from "@/lib/kind";
+import { isObserved, scoresAdded } from "@/lib/kind";
 import type { Published } from "@/lib/types";
 import { Legend } from "./Legend";
 import { PointPanel } from "./PointPanel";
@@ -144,13 +144,19 @@ export function MapView({
         <p className="sr-only">{description}</p>
       </div>
       <aside className="flex flex-col gap-4">
-        <Legend layerKey={layer} layer={meta.layers[layer]} observed={observed} />
+        <Legend
+          layerKey={layer}
+          layer={meta.layers[layer]}
+          observed={observed}
+          added={scoresAdded(meta)}
+        />
         {picked && (
           <PointPanel
             entry={current.entry}
             lat={picked.lat}
             lon={picked.lon}
             preliminary={meta.preliminary_months}
+            added={scoresAdded(meta)}
             onClose={() => setPicked(null)}
           />
         )}

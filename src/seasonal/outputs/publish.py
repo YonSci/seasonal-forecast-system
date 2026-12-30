@@ -104,6 +104,7 @@ OBSERVED_COLUMNS = (
     "tercile_lower_mm",
     "tercile_upper_mm",
 )
+ADDED = {"rpss": "rpss_added"}  # score against the observed part, where there is one
 WITHHELD = (  # forecast values withheld where there is no reliable forecast
     "percent_of_normal",
     "prob_below",
@@ -145,11 +146,19 @@ def load_skill(
             f"--start-month {start_month}"
         )
     info = json.loads(summary.read_text())
-    score = xr.open_zarr(store, consolidated=False)[maps.skill_score].load()
+    grids = xr.open_zarr(store, consolidated=False)
+    # With months already measured, the mask judges only what the forecast adds
+    # to them (phase 6, open question 1, answered 2026-12-30).
+    name = (
+        ADDED[maps.skill_score]
+        if ADDED.get(maps.skill_score) in grids
+        else maps.skill_score
+    )
+    score = grids[name].load()
     period = info["periods"][maps.skill_period]
     source = {
         "model": info["model"],
-        "score": maps.skill_score,
+        "score": name,
         "period": maps.skill_period,
         "years": list(period["years"]),
         "greater_than": maps.skill_greater_than,

@@ -58,11 +58,12 @@
   "reliable": {
     "heading": "How reliable it is",
     "text": "In past years this forecast did better than the usual rainfall over {reliable} of the country. Over the rest it did not. Those places are grey on the maps and get no forecast.",
-    "link": "See the reliability map"
+    "link": "See the reliability map",
+    "textAdded": "The rainfall of {measured} is already measured. In past years, the forecast for {remaining} did better than that measured rainfall plus the usual rainfall of {remaining} over {reliable} of the country. Over the rest it did not. Those places are grey on the maps and get no forecast."
   },
   "about": {
     "heading": "About the outlook",
-    "text": "This site shows the chances that the coming rainy season will be drier, near normal or wetter than usual, for every place in {country}, on squares about 28 km across. A new outlook is planned each month from {first} to {last}."
+    "text": "This site shows the chances that this year's rainy season will be drier, near normal or wetter than usual, for every place in {country}, on squares about 28 km across. A new outlook is planned each month from {first} to {last}; the later ones count the rainfall already measured."
   },
   "mapsShow": {
     "heading": "What the maps show",
@@ -115,7 +116,8 @@
       "prob_near": "Chance of a near normal season, %",
       "prob_above": "Chance of a wetter than usual season, %",
       "skill": "Skill score (RPSS): 0 is no better than the usual rainfall, 1 is perfect",
-      "observed": "Rainfall that fell, % of normal"
+      "observed": "Rainfall that fell, % of normal",
+      "skillAdded": "Skill score (RPSS) of the months still to come: 0 adds nothing to the rainfall already measured, 1 is perfect"
     },
     "below": "under {value}",
     "above": "{value} or more",
@@ -155,6 +157,8 @@
     "observedCategory": "Measured: {category}",
     "observedRain": "Rainfall that fell",
     "observedPart": "Already measured",
-    "preliminary": "The rainfall of {months} is a first estimate and may change."
+    "preliminary": "The rainfall of {months} is a first estimate and may change.",
+    "skillAdded": "Skill score (RPSS), months still to come",
+    "noForecastAdded": "No reliable forecast here: in past years the forecast added nothing to the rainfall already measured."
   }
 }

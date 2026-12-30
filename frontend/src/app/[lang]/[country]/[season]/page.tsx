@@ -4,9 +4,9 @@ import { NotPublished } from "@/components/NotPublished";
 import { OutlookCard } from "@/components/OutlookCard";
 import { StatusBanner } from "@/components/StatusBanner";
 import { METHODOLOGY_URL, SITE_NAME } from "@/config/site";
-import { issueMonth, monthName, sharePercent } from "@/lib/format";
+import { issueMonth, monthName, monthSpan, sharePercent } from "@/lib/format";
 import { label } from "@/lib/names";
-import { isObserved } from "@/lib/kind";
+import { isObserved, scoresAdded } from "@/lib/kind";
 import { getLatest } from "@/lib/published";
 
 type Props = PageProps<"/[lang]/[country]/[season]">;
@@ -99,7 +99,15 @@ export default async function SeasonHome({ params }: Props) {
         </Section>
 
         <Section heading={t("reliable.heading")}>
-          <p>{t("reliable.text", { reliable })}</p>
+          <p>
+            {forecast && scoresAdded(forecast)
+              ? t("reliable.textAdded", {
+                  reliable,
+                  measured: monthSpan(forecast.observed_months ?? [], lang, t("common.to")),
+                  remaining: monthSpan(forecast.forecast_months ?? [], lang, t("common.to")),
+                })
+              : t("reliable.text", { reliable })}
+          </p>
           <p className="mt-3">
             <a className="text-accent underline" href={`${base}map/?layer=skill`}>
               {t("reliable.link")}

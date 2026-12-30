@@ -78,6 +78,7 @@ export type ForecastMeta = {
   cells: Record<string, number>;
   category_shares: CategoryShares;
   layers: Record<string, Layer>;
+  skill_mask?: { score: string; period: string; years: [number, number] }; // a forecast only
 };
 
 // One forecast with where it lives: what a page is built from.

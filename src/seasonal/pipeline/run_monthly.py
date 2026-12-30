@@ -11,9 +11,11 @@ current year, if it is one of the season's start months; otherwise there is
 no issue to run. The targets are the whole season and its sub-seasons of
 ``config/seasons.yaml``. A target already complete at the issue is published
 as observed; every other target is forecast. A forecast needs the
-cross-validated skill of its model, target and issue for the skill mask: when
-that hindcast is missing it is run first (methodology, Monthly forecast
-updates, and decisions of 2026-12-30).
+cross-validated skill of its model, target and issue for the skill mask, so
+its hindcast is run first, every time: run_skill reuses the folds whose inputs
+and settings are unchanged (its cache fingerprint) and refits the rest, so a
+hindcast is never stale and records the code of the run (methodology, Monthly
+forecast updates; phase 6 open questions 4 and 5, answered 2026-12-30).
 
 Issued forecasts, their archive and the schedule come with phase 8; only
 demonstrations are written now.
@@ -50,16 +52,6 @@ def issue_of(today: dt.date, season: config.Season) -> tuple[int, int] | None:
     return None
 
 
-def skill_missing(
-    domain: str, season: str, target: str, start_month: int, maps: config.MapSettings
-) -> bool:
-    folder = run_skill.output_dir(publish.MODEL, domain, season, target, start_month)
-    return not (
-        (folder / f"skill_{maps.skill_period}.zarr").exists()
-        and (folder / "skill.json").is_file()
-    )
-
-
 def run_issue(
     domain: str,
     season_key: str,
@@ -70,15 +62,10 @@ def run_issue(
 ) -> list[dict]:
     """Publish every target of one issue; returns their metadata, in plan order."""
     season = config.seasons()[season_key]
-    maps = config.map_settings()
     metas = []
     for target, kind in plan(season, start_month).items():
-        if kind == "forecast" and skill_missing(
-            domain, season_key, target, start_month, maps
-        ):
-            print(
-                f"hindcast of {target}, start month {start_month}: not found, running"
-            )
+        if kind == "forecast":
+            print(f"hindcast of {target}, start month {start_month}")
             run_skill.main(
                 [
                     "--domain",

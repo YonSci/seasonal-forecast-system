@@ -24,10 +24,12 @@ export function Legend({
   layerKey,
   layer,
   observed = false,
+  added = false,
 }: {
   layerKey: string;
   layer: Layer;
   observed?: boolean; // a target already complete: nothing is forecast or withheld
+  added?: boolean; // skill of what the forecast adds to the months already measured
 }) {
   const t = useTranslations("map");
   const locale = useLocale();
@@ -37,7 +39,11 @@ export function Legend({
   return (
     <figure className="rounded-card border border-border bg-surface p-4">
       <figcaption className="text-sm font-semibold">
-        {observed && layerKey === "outlook" ? t("legend.observed") : t(`legend.${layerKey}`)}
+        {observed && layerKey === "outlook"
+          ? t("legend.observed")
+          : added && layerKey === "skill"
+            ? t("legend.skillAdded")
+            : t(`legend.${layerKey}`)}
       </figcaption>
       <ul className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1.5 text-sm sm:grid-cols-3 lg:grid-cols-1">
         {classes.map((c) => (

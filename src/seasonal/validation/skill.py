@@ -98,8 +98,14 @@ def cell_scores(
     climatology: xr.DataArray,
     probs: xr.DataArray,
     category: xr.DataArray,
+    reference: xr.DataArray | None = None,
 ) -> xr.Dataset:
-    """Scores at each cell, over the years."""
+    """Scores at each cell, over the years.
+
+    With a reference (an issue with an observed part), ``rpss_added`` is the
+    RPSS against it: what the forecast adds to the months already measured.
+    It is missing where the reference is right with certainty in every year.
+    """
     err_model = (centre - observed_sqrt) ** 2
     err_clim = (climatology - observed_sqrt) ** 2
     rps_model = rps(probs, category)
@@ -117,6 +123,10 @@ def cell_scores(
         out[f"roc_{name}"] = roc_area(
             obs.isel(category=i), probs.isel(category=i), "year"
         )
+    if reference is not None:
+        den = rps(reference.transpose(*probs.dims), category).sum("year")
+        num = rps_model.sum("year")
+        out["rpss_added"] = (1.0 - num / den).where(den > 0)
     return out
 
 
@@ -128,6 +138,7 @@ def area_scores(
     category: xr.DataArray,
     cells: xr.Dataset,
     member: xr.DataArray,
+    reference: xr.DataArray | None = None,
 ) -> dict:
     """Scores over the cells where member is True (and all years)."""
     sel = {"cell": member.values}
@@ -150,6 +161,9 @@ def area_scores(
         out[f"roc_{name}"] = roc_area_1d(
             obs.isel(category=i).values, p.isel(category=i).values
         )
+    if reference is not None:
+        r = reference.transpose(*probs.dims).isel(sel)
+        out["rpss_added"] = float(1.0 - rps_model / (rps(r, k) * w).sum())
     return out
 
 
@@ -181,6 +195,39 @@ def reliability(
             )
         out[name] = rows
     return out
+
+
+def observed_part_reference(
+    known_mm: xr.DataArray,
+    observed_mm: xr.DataArray,
+    lower_mm: xr.DataArray,
+    upper_mm: xr.DataArray,
+) -> xr.DataArray:
+    """Reference tercile probabilities for an issue with an observed part.
+
+    For each year: the months already measured that year, plus the months
+    remaining of each other year of the hindcast (its training years), judged
+    against that year's tercile boundaries. The share of training years in each
+    category is the reference probability. It knows what the model knows of the
+    months past and nothing of the months to come (phase 6, open question 1).
+    Arrays are (year, cell); the result is (year, cell, category).
+    """
+    known = known_mm.transpose("year", "cell").values.astype(float)
+    remaining = observed_mm.transpose("year", "cell").values.astype(float) - known
+    lower = lower_mm.transpose("year", "cell").values[:, None, :]
+    upper = upper_mm.transpose("year", "cell").values[:, None, :]
+    n = known.shape[0]
+    totals = known[:, None, :] + remaining[None, :, :]  # (year, other year, cell)
+    other = ~np.eye(n, dtype=bool)[:, :, None]
+    below = ((totals < lower) & other).sum(1)
+    above = ((totals > upper) & other).sum(1)
+    near = (n - 1) - below - above
+    probs = np.stack([below, near, above], axis=-1) / (n - 1)
+    return xr.DataArray(
+        probs,
+        dims=("year", "cell", "category"),
+        coords={"year": known_mm["year"].values},
+    )
 
 
 def loo_climatology(observed_sqrt: xr.DataArray) -> xr.DataArray:

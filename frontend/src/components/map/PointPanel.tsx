@@ -39,12 +39,14 @@ export function PointPanel({
   lat,
   lon,
   preliminary = [],
+  added = false,
   onClose,
 }: {
   entry: CatalogEntry;
   lat: number;
   lon: number;
   preliminary?: number[]; // observed months of this forecast from preliminary rainfall
+  added?: boolean; // skill of what the forecast adds to the months already measured
   onClose: () => void;
 }) {
   const t = useTranslations("point");
@@ -111,7 +113,7 @@ export function PointPanel({
       body = (
         <>
           {p.status === "no_reliable_forecast" ? (
-            <p>{t("noForecast")}</p>
+            <p>{t(added ? "noForecastAdded" : "noForecast")}</p>
           ) : (
             <>
               {category && <p className="font-semibold">{t("mostLikely", { category })}</p>}
@@ -139,7 +141,7 @@ export function PointPanel({
             )}
             <Row name={t("normalRain")} value={normal} />
             <Row name={t("range")} value={range} />
-            <Row name={t("skill")} value={skill} />
+            <Row name={t(added ? "skillAdded" : "skill")} value={skill} />
           </dl>
         </>
       );
