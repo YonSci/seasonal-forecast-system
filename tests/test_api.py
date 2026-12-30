@@ -6,9 +6,11 @@ import subprocess
 import sys
 from pathlib import Path
 
+import numpy as np
 import polars as pl
 import pytest
 from fastapi.testclient import TestClient
+from test_issues import march_issue
 from test_publish import issue_2004, sample, skill_score
 
 from seasonal import config
@@ -53,6 +55,20 @@ def published(tmp_path_factory) -> Path:
         "issue": "2004-01",
     }
     publish.write_outputs(fields, out, config.map_settings(), context)
+
+    # a target already complete at its issue, published as observed
+    years, cells, _, _, _, _, target, country = march_issue()
+    ref = (years >= 1994) & (years <= 2002)
+    observed = publish.build_observed_fields(
+        target[years == 2004][0],
+        np.median(target[ref], axis=0),
+        np.quantile(target[ref], (1 / 3, 2 / 3), axis=0),
+        cells,
+        country,
+    )
+    out = publish.published_dir(root, "dom", "test", "2004-04", "season")
+    context |= {"kind": "observed", "start_month": 4, "issue": "2004-04"}
+    publish.write_outputs(observed, out, config.map_settings(), context)
     publish.update_catalog(root)
     return data
 
@@ -77,7 +93,10 @@ def test_health_and_catalog(client, published):
     assert response.status_code == 200
     stored = json.loads((published / "outputs/published/catalog.json").read_text())
     assert response.json() == stored
-    assert [f["path"] for f in stored["forecasts"]] == ["dom/test/2004-01/season"]
+    assert [f["path"] for f in stored["forecasts"]] == [
+        "dom/test/2004-01/season",
+        "dom/test/2004-04/season",
+    ]
     assert response.headers["cache-control"].startswith("public")
 
 
@@ -196,3 +215,21 @@ def test_api_imports_no_pipeline_or_numerical_package():
         check=True,
     )
     assert json.loads(result.stdout.strip().splitlines()[-1]) == []
+
+
+def test_point_of_an_observed_target(client, published):
+    """What fell, with its category beside the most likely one, which is empty."""
+    points = pl.read_parquet(
+        published / "outputs/published/dom/test/2004-04/season/points.parquet"
+    )
+    row = points.filter(pl.col("status") == "observed").row(0, named=True)
+    body = client.get(
+        "/v1/forecasts/dom/test/2004-04/season/point",
+        params={"lat": row["lat"], "lon": row["lon"]},
+    ).json()
+    assert body["kind"] == "observed" and body["status"] == "observed"
+    assert body["most_likely"] is None
+    assert body["observed_category"] == row["observed_category"]
+    assert body["observed_category"] in publish.CATEGORIES
+    assert set(body["values"]) == set(publish.OBSERVED_COLUMNS)
+    assert body["values"]["observed_mm"] == row["observed_mm"]

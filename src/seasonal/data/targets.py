@@ -23,6 +23,20 @@ def target_months(season: config.Season) -> dict[str, tuple[int, ...]]:
     return {WHOLE_SEASON: season.months, **season.sub_seasons}
 
 
+def issue_parts(
+    months: tuple[int, ...], start_month: int
+) -> tuple[tuple[int, ...], tuple[int, ...]]:
+    """The months of a target already observed at an issue, and those remaining.
+
+    A month before the start month is observed: the March issue of February to
+    May has February observed and March to May remaining (methodology, Monthly
+    forecast updates). Seasons within one calendar year only.
+    """
+    observed = tuple(m for m in months if m < start_month)
+    remaining = tuple(m for m in months if m >= start_month)
+    return observed, remaining
+
+
 def _check_within_year(season: config.Season) -> None:
     if list(season.months) != sorted(season.months):
         raise NotImplementedError(

@@ -219,6 +219,7 @@ def test_outputs_metadata_points_and_catalog(tmp_path):
             "season_year": 2004,
             "start_month": 1,
             "status": "demonstration",
+            "kind": "forecast",
             "model": publish.MODEL,
             "path": "dom/test/2004-01/season",
         }

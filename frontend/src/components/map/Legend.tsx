@@ -20,7 +20,15 @@ function HatchSwatch({ grey }: { grey: string }) {
   );
 }
 
-export function Legend({ layerKey, layer }: { layerKey: string; layer: Layer }) {
+export function Legend({
+  layerKey,
+  layer,
+  observed = false,
+}: {
+  layerKey: string;
+  layer: Layer;
+  observed?: boolean; // a target already complete: nothing is forecast or withheld
+}) {
   const t = useTranslations("map");
   const locale = useLocale();
   const digits = layer.units === "score" ? 2 : 0;
@@ -28,7 +36,9 @@ export function Legend({ layerKey, layer }: { layerKey: string; layer: Layer }) 
   const classes = legendClasses(layer);
   return (
     <figure className="rounded-card border border-border bg-surface p-4">
-      <figcaption className="text-sm font-semibold">{t(`legend.${layerKey}`)}</figcaption>
+      <figcaption className="text-sm font-semibold">
+        {observed && layerKey === "outlook" ? t("legend.observed") : t(`legend.${layerKey}`)}
+      </figcaption>
       <ul className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1.5 text-sm sm:grid-cols-3 lg:grid-cols-1">
         {classes.map((c) => (
           <li key={c.colour} className="tabular flex items-center gap-2">
@@ -44,7 +54,7 @@ export function Legend({ layerKey, layer }: { layerKey: string; layer: Layer }) 
         ))}
       </ul>
       <ul className="mt-3 space-y-1.5 border-t border-border pt-3 text-sm">
-        {layer.masked_by_skill && (
+        {layer.masked_by_skill && !observed && (
           <li className="flex items-center gap-2">
             <HatchSwatch grey={layer.no_reliable_forecast_colour} />
             <span>{t("noForecast")}</span>

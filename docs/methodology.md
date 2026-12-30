@@ -193,6 +193,13 @@ The forecast is issued five times a season, with start months from January to Ma
 - C3S releases ECMWF data on the 6th of the month at 12 UTC and the other systems on the 10th at 12 UTC ([C3S release schedule](https://cds.climate.copernicus.eu/datasets/seasonal-monthly-single-levels)). The pipeline runs on the 11th.
 - Where final CHIRPS for the latest month is not yet published, the preliminary product is used and replaced at the next run.
 
+Issues with an observed part (decisions of 2026-12-30):
+
+- **The months remaining are their own model.** When some months of a target are already observed, the EOF baseline is fitted on the total of the months remaining (March to May for the March issue of the whole season, May alone for its May issue), with its own leave-one-year-out hindcast. Its forecast distribution in square-root rainfall is added to the observed total of the months past, in millimetres, and the sum is judged against the tercile boundaries of the whole target. The forecast median of the target is the observed part plus the median of the months remaining.
+- **The sub-seasons follow the same rule.** A sub-season with part of it observed (February to March in the March issue, April to May in the May issue) is the observed months plus the forecast of the months remaining, judged against that sub-season's own tercile boundaries. Each sub-season keeps its own dry mask.
+- **A complete sub-season is published as observed.** It is shown as a map of the observed rainfall as a percent of normal, in the colours of the outlook map, with the observed category (below, near or above normal) of each cell. It has no chances or skill layers, because nothing is forecast.
+- **The site shows the latest issue.** Every issue of a season year is published; the site shows only the latest one, as each issue replaces the one before, with a menu for the whole season and the two sub-seasons.
+
 ## Decision-support features
 
 Three features go beyond the standard tercile maps: a threshold chosen by the reader, analogue years, and a public scorecard. All three are built from what the pipeline already produces.

@@ -30,6 +30,11 @@ map (the geoBoundaries ADM0 polygon of the country mask, decision of
 2026-12-25), and rewrites ``published/catalog.json``, the list of published
 forecasts.
 
+When some months of the target are already observed at the issue, the model
+forecasts the months remaining and the observed part is added; when all are,
+the target is published as observed rainfall, with no chances or skill layers
+(decisions of 2026-12-30). ``kind`` in the metadata says which.
+
 Only demonstrations are written in this phase. A forecast already published
 with another status is never overwritten (CLAUDE.md, rule 11).
 """
@@ -51,12 +56,15 @@ from rasterio.features import shapes
 from seasonal import config
 from seasonal.data import mask
 from seasonal.data.chirps import open_chirps
-from seasonal.data.targets import season_totals, target_months
+from seasonal.data.targets import issue_parts, season_totals, target_months
 from seasonal.models import eof_baseline as eof
 from seasonal.models.run_heldout import (
     _git_commit,
+    area_cells,
     assemble,
-    check_no_observed_part,
+    issue_totals,
+    known_cells,
+    observed_part,
     predictor_month,
     predictor_rows,
     record,
@@ -68,7 +76,13 @@ from seasonal.validation import run_skill
 MODEL = "eof_baseline"
 SCHEMA = 1
 STATUSES = ("demonstration",)  # issued forecasts and their archive come with phase 8
-STATUS_CODES = {"outside_season": 1, "no_reliable_forecast": 2, "forecast": 3}
+STATUS_CODES = {
+    "outside_season": 1,
+    "no_reliable_forecast": 2,
+    "forecast": 3,
+    "observed": 4,  # a target already complete at the issue (decision of 2026-12-30)
+}
+KINDS = ("forecast", "observed")
 STATUS_NODATA = 0  # outside the country
 CATEGORIES = ("below", "near", "above")
 POINT_COLUMNS = (
@@ -81,6 +95,14 @@ POINT_COLUMNS = (
     "tercile_lower_mm",
     "tercile_upper_mm",
     "rpss",
+)
+OBSERVED_PART = "observed_part_mm"  # forecasts with months already observed
+OBSERVED_COLUMNS = (
+    "percent_of_normal",
+    "observed_mm",
+    "normal_mm",
+    "tercile_lower_mm",
+    "tercile_upper_mm",
 )
 WITHHELD = (  # forecast values withheld where there is no reliable forecast
     "percent_of_normal",
@@ -174,38 +196,88 @@ def build_fields(
     ds["tercile_lower_mm"] = cells.grid(issue.bounds_mm[0], lead)
     ds["tercile_upper_mm"] = cells.grid(issue.bounds_mm[1], lead)
     ds["rpss"] = cells.grid(s, lead)
+    if issue.known_mm is not None:  # observed, so never withheld
+        ds[OBSERVED_PART] = cells.grid(issue.known_mm, lead)
+    codes = np.where(
+        reliable, STATUS_CODES["forecast"], STATUS_CODES["no_reliable_forecast"]
+    )
+    ds["status"] = _status_grid(cells, inside_country, codes)
+    return ds
+
+
+def _status_grid(
+    cells: eof.Cells, inside_country: xr.DataArray, in_area_code: np.ndarray
+) -> xr.DataArray:
+    """uint8 status: nodata outside the country, outside_season elsewhere in it,
+    and in_area_code (cell,) at the cells of the forecast area."""
+    lead: dict[str, np.ndarray] = {}
     in_area = cells.grid(np.ones(cells.size), lead).notnull()
     country = inside_country.transpose("lat", "lon").reindex_like(in_area).values
     if (in_area.values & ~country).any():
         raise ValueError("forecast cells lie outside the country")
     status = np.full(in_area.shape, STATUS_NODATA, dtype=np.uint8)
     status[country] = STATUS_CODES["outside_season"]
-    status[in_area.values] = STATUS_CODES["no_reliable_forecast"]
-    status[
-        in_area.values & cells.grid(reliable.astype(float), lead).values.astype(bool)
-    ] = STATUS_CODES["forecast"]
-    ds["status"] = xr.DataArray(status, dims=("lat", "lon"), coords=in_area.coords)
+    codes = cells.grid(in_area_code.astype(float), lead).values
+    status[in_area.values] = codes[in_area.values].astype(np.uint8)
+    return xr.DataArray(status, dims=("lat", "lon"), coords=in_area.coords)
+
+
+def build_observed_fields(
+    observed_mm: np.ndarray,
+    normal_mm: np.ndarray,
+    bounds_mm: np.ndarray,
+    cells: eof.Cells,
+    inside_country: xr.DataArray,
+) -> xr.Dataset:
+    """The published grids of a target already complete at the issue.
+
+    The observed total as a percent of the reference median, and its category
+    against the reference terciles (decision of 2026-12-30). Nothing is
+    forecast, so nothing is withheld and there is no skill.
+    """
+    lead: dict[str, np.ndarray] = {}
+    if (normal_mm <= 0).any():
+        raise ValueError("the reference median is zero at a cell of the forecast area")
+    if not np.isfinite(observed_mm).all():
+        raise ValueError("the observed total is missing at a cell of the forecast area")
+    ds = xr.Dataset(
+        {
+            "percent_of_normal": cells.grid(100.0 * observed_mm / normal_mm, lead),
+            "observed_mm": cells.grid(observed_mm, lead),
+            "normal_mm": cells.grid(normal_mm, lead),
+            "tercile_lower_mm": cells.grid(bounds_mm[0], lead),
+            "tercile_upper_mm": cells.grid(bounds_mm[1], lead),
+            "observed_category": cells.grid(
+                eof.category(observed_mm, bounds_mm).astype(float), lead
+            ),
+        }
+    )
+    ds["status"] = _status_grid(
+        cells, inside_country, np.full(cells.size, STATUS_CODES["observed"])
+    )
     return ds
+
+
+def kind_of(fields: xr.Dataset) -> str:
+    return "observed" if "observed_category" in fields else "forecast"
 
 
 def category_shares(fields: xr.Dataset) -> dict[str, float]:
     """Area-weighted share of the country (cos latitude) in each state.
 
-    below, near and above: cells with a reliable forecast where that category
-    is the most likely one. The shares sum to one.
+    below, near and above: for a forecast, cells with a reliable forecast where
+    that category is the most likely one; for an observed target, cells whose
+    observed total fell in that category. The shares sum to one.
     """
     status = fields["status"].values
     w = np.broadcast_to(np.cos(np.deg2rad(fields["lat"].values))[:, None], status.shape)
     country = status != STATUS_NODATA
     total = w[country].sum()
-    likely = fields["most_likely"].values
+    observed = kind_of(fields) == "observed"
+    code = STATUS_CODES["observed" if observed else "forecast"]
+    category = fields["observed_category" if observed else "most_likely"].values
     shares = {
-        c: float(
-            w[status == STATUS_CODES["forecast"]][
-                likely[status == STATUS_CODES["forecast"]] == i
-            ].sum()
-            / total
-        )
+        c: float(w[status == code][category[status == code] == i].sum() / total)
         for i, c in enumerate(CATEGORIES)
     }
     for key in ("no_reliable_forecast", "outside_season"):
@@ -213,29 +285,53 @@ def category_shares(fields: xr.Dataset) -> dict[str, float]:
     return shares
 
 
+def point_columns(fields: xr.Dataset) -> list[str]:
+    """The value columns of the point table, in order."""
+    if kind_of(fields) == "observed":
+        return list(OBSERVED_COLUMNS)
+    extra = [OBSERVED_PART] if OBSERVED_PART in fields else []
+    return [*POINT_COLUMNS, *extra]
+
+
 def points_table(fields: xr.Dataset) -> pl.DataFrame:
-    """One row per cell of the country; codes, not text."""
+    """One row per cell of the country; codes, not text.
+
+    ``most_likely`` is the forecast category; an observed target has none, and
+    has ``observed_category`` instead.
+    """
     status = fields["status"].values
     inside = status != STATUS_NODATA
     lat2, lon2 = np.meshgrid(fields["lat"].values, fields["lon"].values, indexing="ij")
     names = {v: k for k, v in STATUS_CODES.items()}
-    likely = fields["most_likely"].values[inside]
+
+    def categories(var: str) -> list[str | None]:
+        return [
+            None if np.isnan(v) else CATEGORIES[int(v)]
+            for v in fields[var].values[inside]
+        ]
+
+    observed = kind_of(fields) == "observed"
     columns = {
         "lat": lat2[inside],
         "lon": lon2[inside],
         "status": [names[int(s)] for s in status[inside]],
-        "most_likely": [None if np.isnan(v) else CATEGORIES[int(v)] for v in likely],
+        "most_likely": [None] * int(inside.sum())
+        if observed
+        else categories("most_likely"),
     }
-    for c in POINT_COLUMNS:
-        v = fields[c].values[inside].astype(float)
-        columns[c] = [None if np.isnan(x) else float(x) for x in v]
     schema = {
         "lat": pl.Float64,
         "lon": pl.Float64,
         "status": pl.Utf8,
         "most_likely": pl.Utf8,
     }
-    schema |= {c: pl.Float64 for c in POINT_COLUMNS}
+    if observed:
+        columns["observed_category"] = categories("observed_category")
+        schema["observed_category"] = pl.Utf8
+    for c in point_columns(fields):
+        v = fields[c].values[inside].astype(float)
+        columns[c] = [None if np.isnan(x) else float(x) for x in v]
+        schema[c] = pl.Float64
     return pl.DataFrame(columns, schema=schema)
 
 
@@ -287,6 +383,8 @@ def write_outputs(
     )
     layers = {}
     for key, layer in maps.layers.items():
+        if layer.variable not in fields:  # an observed target has no forecast layers
+            continue
         da = fields[layer.variable]
         if layer.masked_by_skill:
             da = da.where(~grey)  # grey cells hold no value in the layer itself
@@ -337,7 +435,7 @@ def write_outputs(
         "category_shares": category_shares(fields),
         "layers": layers,
         "points": "points.parquet",
-        "point_columns": ["lat", "lon", "status", "most_likely", *POINT_COLUMNS],
+        "point_columns": list(points_table(fields).columns),
     }
     (out / "metadata.json").write_text(json.dumps(meta, indent=1))
     return meta
@@ -440,6 +538,7 @@ def update_catalog(root: Path) -> dict:
                 "season_year": m["season_year"],
                 "start_month": m["start_month"],
                 "status": m["status"],
+                "kind": m.get("kind", "forecast"),
                 "model": m["model"],
                 "path": path.parent.relative_to(root).as_posix(),
             }
@@ -463,6 +562,220 @@ def update_catalog(root: Path) -> dict:
     return catalog
 
 
+def _base_context(
+    status: str,
+    domain: config.Domain,
+    season: config.Season,
+    target: str,
+    season_year: int,
+    start_month: int,
+    data_codes: list[str],
+    observed_months: tuple[int, ...],
+    remaining_months: tuple[int, ...],
+) -> dict:
+    targets = target_months(season)
+    return {
+        "status": status,
+        "kind": "forecast" if remaining_months else "observed",
+        "model": MODEL,
+        "domain": domain.key,
+        "season": season.key,
+        "target": target,
+        "target_months": list(targets[target]),
+        "observed_months": list(observed_months),
+        "forecast_months": list(remaining_months),
+        "season_targets": {k: list(v) for k, v in targets.items()},
+        "season_start_months": list(season.start_months),
+        "data_sources": data_codes,
+        "season_year": season_year,
+        "start_month": start_month,
+        "issue": issue_label(season_year, start_month),
+    }
+
+
+def publish(
+    domain_key: str,
+    season_key: str,
+    target: str,
+    season_year: int,
+    start_month: int,
+    status: str,
+    root: Path | None = None,
+) -> dict:
+    """Publish one target of one issue; returns its metadata."""
+    if status not in STATUSES:
+        raise ValueError(f"status must be one of {STATUSES}")
+    started = time.monotonic()
+    domain, season = config.domain(domain_key), config.seasons()[season_key]
+    targets = target_months(season)
+    if target not in targets:
+        raise ValueError(f"target must be one of {list(targets)}")
+    if start_month not in season.start_months:
+        raise ValueError(f"start month must be one of {season.start_months}")
+    observed_months, remaining_months = issue_parts(targets[target], start_month)
+    maps = config.map_settings()
+    root = published_root() if root is None else root
+    out = published_dir(
+        root, domain.key, season.key, issue_label(season_year, start_month), target
+    )
+    refuse_to_overwrite(out)
+
+    pool = config.predictor_pool(season.key, domain.key)
+    predictor_config = config.predictor_settings()
+    definitions = predictor_config["predictors"]
+    chirps = open_chirps(domain)
+    country = xr.open_zarr(mask.country_store(domain), consolidated=False)
+    flags = xr.open_zarr(mask.dry_store(season, domain), consolidated=False)
+    area = mask.forecast_area(country, flags, target)
+    inside_country = country["inside_country"].load()
+    context = _base_context(
+        status,
+        domain,
+        season,
+        target,
+        season_year,
+        start_month,
+        data_sources(pool, definitions, predictor_config["fields"]),
+        observed_months,
+        remaining_months,
+    )
+    inputs = {
+        "chirps_last_month": chirps.attrs.get("last_month"),
+        "dry_mask_period": flags.attrs.get("period"),
+    }
+
+    if not remaining_months:
+        fields, extra, archive = _observed(chirps, season, target, season_year, area)
+        fields = build_observed_fields(*fields, inside_country=inside_country)
+        context |= extra | {
+            "created_utc": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
+            "code_commit": _git_commit(),
+            "inputs": inputs,
+        }
+        meta = write_outputs(fields, out, maps, context)
+        write_outline(domain, root)
+        archive_record = {**context, **archive}
+        archive_record["run_seconds"] = round(time.monotonic() - started, 1)
+        write_observed_archive(fields, out, archive_record)
+        update_catalog(root)
+        return meta
+
+    names = list(pool["predictors"])
+    detrend = np.array([definitions[n].get("detrend") == "linear" for n in names])
+    settings = config.eof_settings()
+    lag = int(pool["lag_months"])
+    parts = issue_totals(chirps, season, target, start_month)
+    parquet, sidecar = indices.output_paths()
+    table = pl.read_parquet(parquet)
+
+    years, cells, mm, x = assemble(parts.forecast, area, table, names, start_month, lag)
+    known = known_cells(parts, cells)
+    known_new = (
+        None
+        if known is None
+        else cells.take(observed_part(chirps, observed_months, season_year)).astype(
+            float
+        )
+    )
+    x_new = predictor_rows(table, names, np.array([season_year]), start_month, lag)[0]
+    issue = eof.forecast_issue(
+        years,
+        mm,
+        x,
+        x_new,
+        season_year,
+        detrend,
+        cells,
+        season.tercile_reference_period,
+        settings,
+        known_mm=known,
+        known_new=known_new,
+    )
+    score, skill_source = load_skill(domain.key, season.key, target, start_month, maps)
+    fields = build_fields(issue, cells, inside_country, score, maps.skill_greater_than)
+
+    side = json.loads(sidecar.read_text())
+    context |= {
+        "predictor_month": str(predictor_month(season_year, start_month, lag)),
+        "training_years": [int(issue.fit.years.min()), int(issue.fit.years.max())],
+        "tercile_reference_period": list(issue.reference_years),
+        "components_kept": issue.k,
+        "skill_mask": skill_source,
+        "created_utc": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
+        "code_commit": _git_commit(),
+        "inputs": inputs | {"indices_created_utc": side.get("created_utc")},
+    }
+    meta = write_outputs(fields, out, maps, context)
+    write_outline(domain, root)
+    fit_record = record(issue, names, detrend, settings, context)
+    fit_record.pop("held_out_year")
+    fit_record["season_year"] = season_year
+    fit_record["tercile_reference_period"] = list(issue.reference_years)
+    fit_record["run_seconds"] = round(time.monotonic() - started, 1)
+    write_archive(issue, cells, out, fit_record)
+    update_catalog(root)
+    return meta
+
+
+def _observed(
+    chirps: xr.Dataset,
+    season: config.Season,
+    target: str,
+    season_year: int,
+    area: xr.DataArray,
+) -> tuple[tuple, dict, dict]:
+    """Inputs of build_observed_fields for a complete target, and its record."""
+    full = season_totals(chirps, season)[target]
+    r0, r1 = season.tercile_reference_period
+    ref = full.sel(year=slice(r0, r1))
+    if ref.sizes["year"] != r1 - r0 + 1:
+        raise ValueError(f"the record does not hold all of {r0}-{r1}")
+    cells = area_cells(area)
+    ref_mm = cells.take(ref.transpose("year", "lat", "lon").compute()).astype(float)
+    if not np.isfinite(ref_mm).all():
+        raise ValueError("missing totals at cells of the forecast area")
+    years = ref["year"].values
+    months = target_months(season)[target]
+    observed_mm = cells.take(observed_part(chirps, months, season_year)).astype(float)
+    bounds = eof.tercile_bounds_mm(ref_mm)
+    normal = np.median(ref_mm, axis=0)
+    extra = {"tercile_reference_period": [int(r0), int(r1)]}
+    archive = {"reference_years": [int(y) for y in years]}
+    return (observed_mm, normal, bounds, cells), extra, archive
+
+
+def write_observed_archive(fields: xr.Dataset, out: Path, archive_record: dict) -> None:
+    """The observed grids as published, and where they came from."""
+    archive = out / "archive"
+    if archive.exists():
+        shutil.rmtree(archive)
+    archive.mkdir(parents=True)
+    keep = [v for v in fields.data_vars if v != "status"]
+    fields[keep].astype("float32").to_zarr(
+        archive / "observed.zarr", mode="w", consolidated=False
+    )
+    (archive / "record.json").write_text(json.dumps(archive_record, indent=1))
+
+
+def summary_lines(meta: dict) -> list[str]:
+    head = f"{meta['status']} {meta['issue']} {meta['target']} ({meta['kind']})"
+    if meta["kind"] == "forecast":
+        head += (
+            f": trained {meta['training_years']}, terciles "
+            f"{meta['tercile_reference_period']}, {meta['components_kept']} components"
+        )
+        if meta["observed_months"]:
+            head += f", months {meta['observed_months']} observed"
+    else:
+        head += f": terciles {meta['tercile_reference_period']}"
+    return [
+        head,
+        f"cells: {meta['cells']}",
+        "share of the country: "
+        + ", ".join(f"{k} {v:.3f}" for k, v in meta["category_shares"].items()),
+    ]
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--domain", required=True)
@@ -474,107 +787,24 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
     config.load_env()
     started = time.monotonic()
-
-    domain, season = config.domain(args.domain), config.seasons()[args.season]
-    targets = target_months(season)
-    if args.target not in targets:
-        raise SystemExit(f"target must be one of {list(targets)}")
+    season = config.seasons()[args.season]
     start_month = args.start_month or season.start_months[0]
-    if start_month not in season.start_months:
-        raise SystemExit(f"start month must be one of {season.start_months}")
-    check_no_observed_part(targets[args.target], start_month)
-    maps = config.map_settings()
-    issue_key = issue_label(args.year, start_month)
+    try:
+        meta = publish(
+            args.domain, args.season, args.target, args.year, start_month, args.status
+        )
+    except ValueError as e:
+        raise SystemExit(str(e)) from e
     root = published_root()
-    out = published_dir(root, domain.key, season.key, issue_key, args.target)
-    refuse_to_overwrite(out)
-
-    pool = config.predictor_pool(season.key, domain.key)
-    predictor_config = config.predictor_settings()
-    definitions = predictor_config["predictors"]
-    names = list(pool["predictors"])
-    detrend = np.array([definitions[n].get("detrend") == "linear" for n in names])
-    settings = config.eof_settings()
-    lag = int(pool["lag_months"])
-
-    chirps = open_chirps(domain)
-    totals = season_totals(chirps, season)[args.target]
-    totals = totals.sel(year=totals["year"] >= season.record_start_year)
-    country = xr.open_zarr(mask.country_store(domain), consolidated=False)
-    flags = xr.open_zarr(mask.dry_store(season, domain), consolidated=False)
-    area = mask.forecast_area(country, flags, args.target)
-    parquet, sidecar = indices.output_paths()
-    table = pl.read_parquet(parquet)
-
-    years, cells, mm, x = assemble(totals, area, table, names, start_month, lag)
-    x_new = predictor_rows(table, names, np.array([args.year]), start_month, lag)[0]
-    issue = eof.forecast_issue(
-        years,
-        mm,
-        x,
-        x_new,
-        args.year,
-        detrend,
-        cells,
-        season.tercile_reference_period,
-        settings,
+    out = published_dir(
+        root, meta["domain"], meta["season"], meta["issue"], meta["target"]
     )
-    score, skill_source = load_skill(
-        domain.key, season.key, args.target, start_month, maps
-    )
-    fields = build_fields(
-        issue, cells, country["inside_country"].load(), score, maps.skill_greater_than
-    )
-
-    side = json.loads(sidecar.read_text())
-    context = {
-        "status": args.status,
-        "model": MODEL,
-        "domain": domain.key,
-        "season": season.key,
-        "target": args.target,
-        "target_months": list(targets[args.target]),
-        "season_targets": {k: list(v) for k, v in targets.items()},
-        "season_start_months": list(season.start_months),
-        "data_sources": data_sources(pool, definitions, predictor_config["fields"]),
-        "season_year": args.year,
-        "start_month": start_month,
-        "issue": issue_key,
-        "predictor_month": str(predictor_month(args.year, start_month, lag)),
-        "training_years": [int(issue.fit.years.min()), int(issue.fit.years.max())],
-        "tercile_reference_period": list(issue.reference_years),
-        "components_kept": issue.k,
-        "skill_mask": skill_source,
-        "created_utc": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
-        "code_commit": _git_commit(),
-        "inputs": {
-            "chirps_last_month": chirps.attrs.get("last_month"),
-            "dry_mask_period": flags.attrs.get("period"),
-            "indices_created_utc": side.get("created_utc"),
-        },
-    }
-    meta = write_outputs(fields, out, maps, context)
-    write_outline(domain, root)
-    fit_record = record(issue, names, detrend, settings, context)
-    fit_record.pop("held_out_year")
-    fit_record["season_year"] = args.year
-    fit_record["tercile_reference_period"] = list(issue.reference_years)
-    fit_record["run_seconds"] = round(time.monotonic() - started, 1)
-    write_archive(issue, cells, out, fit_record)
-    catalog = update_catalog(root)
-
+    catalog = json.loads((root / "catalog.json").read_text())
     print(f"wrote {out}")
-    print(
-        f"{args.status} {issue_key} {args.target}: trained {context['training_years']}, "
-        f"terciles {context['tercile_reference_period']}, {issue.k} components"
-    )
-    print(f"cells: {meta['cells']}")
-    print(
-        "share of the country: "
-        + ", ".join(f"{k} {v:.3f}" for k, v in meta["category_shares"].items())
-    )
+    for line in summary_lines(meta):
+        print(line)
     print(f"catalog: {len(catalog['forecasts'])} forecast(s)")
-    print(f"run time {fit_record['run_seconds']} s")
+    print(f"run time {round(time.monotonic() - started, 1)} s")
 
 
 if __name__ == "__main__":

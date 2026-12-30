@@ -22,6 +22,7 @@ import datetime as dt
 import json
 import subprocess
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
@@ -31,7 +32,7 @@ import xarray as xr
 from seasonal import config
 from seasonal.data import mask
 from seasonal.data.chirps import open_chirps
-from seasonal.data.targets import season_totals, target_months
+from seasonal.data.targets import issue_parts, season_totals, target_months, total
 from seasonal.models import eof_baseline as eof
 from seasonal.predictors import indices
 
@@ -42,12 +43,73 @@ def predictor_month(season_year: int, start_month: int, lag_months: int) -> dt.d
     return dt.date(m // 12, m % 12 + 1, 1)
 
 
-def check_no_observed_part(target: tuple[int, ...], start_month: int) -> None:
-    if start_month > min(target):
-        raise NotImplementedError(
-            f"start month {start_month} falls after the target's first month "
-            f"{min(target)}: issues with an observed part come in phase 6"
+def check_has_forecast_part(
+    target_key: str, target: tuple[int, ...], start_month: int
+) -> None:
+    """Refuse an issue at which the whole target is already observed."""
+    if not issue_parts(target, start_month)[1]:
+        raise ValueError(
+            f"target '{target_key}' is complete at start month {start_month}: "
+            "it is published as observed, not forecast"
         )
+
+
+@dataclass(frozen=True)
+class IssueTotals:
+    """The rainfall of one target at one issue, over the years of the record.
+
+    ``forecast`` is the total of the months the model forecasts; ``known`` the
+    total of the months already observed, or None when there are none; and
+    ``target`` their sum, the whole target. All three share the years of
+    ``season_totals`` (decision of 2026-12-30).
+    """
+
+    target: xr.DataArray
+    forecast: xr.DataArray
+    known: xr.DataArray | None
+    observed_months: tuple[int, ...]
+    remaining_months: tuple[int, ...]
+
+
+def issue_totals(
+    chirps: xr.Dataset, season: config.Season, target_key: str, start_month: int
+) -> IssueTotals:
+    months = target_months(season)[target_key]
+    observed, remaining = issue_parts(months, start_month)
+    full = season_totals(chirps, season)[target_key]
+    full = full.sel(year=full["year"] >= season.record_start_year)
+    if not observed:
+        return IssueTotals(full, full, None, observed, remaining)
+    years = full["year"]
+    precip = chirps["precip"]
+    rest = total(precip, remaining).sel(year=years).astype("float32")
+    known = total(precip, observed).sel(year=years).astype("float32")
+    return IssueTotals(full, rest, known, observed, remaining)
+
+
+def observed_part(
+    chirps: xr.Dataset, months: tuple[int, ...], season_year: int
+) -> xr.DataArray:
+    """The observed total of the given months of season_year, as (lat, lon)."""
+    part = total(chirps["precip"], months)
+    if season_year not in part["year"].values:
+        raise ValueError(
+            f"CHIRPS does not hold all of months {list(months)} of {season_year}"
+        )
+    return part.sel(year=season_year).astype("float32")
+
+
+def area_cells(area: xr.DataArray) -> eof.Cells:
+    """The cells of a forecast area (lat, lon) of booleans, on its grid."""
+    area = area.transpose("lat", "lon").compute()
+    lat2, lon2 = xr.broadcast(area["lat"], area["lon"])
+    inside = area.values.astype(bool)
+    return eof.Cells(
+        lat=lat2.values[inside],
+        lon=lon2.values[inside],
+        grid_lat=area["lat"].values,
+        grid_lon=area["lon"].values,
+    )
 
 
 def assemble(
@@ -59,15 +121,7 @@ def assemble(
     lag_months: int,
 ) -> tuple[np.ndarray, eof.Cells, np.ndarray, np.ndarray]:
     """Years, cells, totals (year, cell) in mm and predictors (year, predictor)."""
-    area = area.transpose("lat", "lon").compute()
-    lat2, lon2 = xr.broadcast(area["lat"], area["lon"])
-    inside = area.values.astype(bool)
-    cells = eof.Cells(
-        lat=lat2.values[inside],
-        lon=lon2.values[inside],
-        grid_lat=area["lat"].values,
-        grid_lon=area["lon"].values,
-    )
+    cells = area_cells(area)
     years = totals["year"].values.astype(int)
     mm = cells.take(totals.transpose("year", "lat", "lon").compute())
     if not np.isfinite(mm).all():
@@ -75,6 +129,16 @@ def assemble(
 
     x = predictor_rows(table, names, years, start_month, lag_months)
     return years, cells, mm, x
+
+
+def known_cells(parts: IssueTotals, cells: eof.Cells) -> np.ndarray | None:
+    """(year, cell) observed part in mm at the cells, or None."""
+    if parts.known is None:
+        return None
+    known = cells.take(parts.known.transpose("year", "lat", "lon").compute())
+    if not np.isfinite(known).all():
+        raise ValueError("missing observed totals at cells of the forecast area")
+    return known.astype(float)
 
 
 def predictor_rows(
@@ -261,7 +325,7 @@ def main(argv: list[str] | None = None) -> None:
     start_month = args.start_month or season.start_months[0]
     if start_month not in season.start_months:
         raise SystemExit(f"start month must be one of {season.start_months}")
-    check_no_observed_part(targets[args.target], start_month)
+    check_has_forecast_part(args.target, targets[args.target], start_month)
 
     pool = config.predictor_pool(season.key, domain.key)
     definitions = config.predictor_settings()["predictors"]
@@ -270,8 +334,7 @@ def main(argv: list[str] | None = None) -> None:
     settings = config.eof_settings()
 
     chirps = open_chirps(domain)
-    totals = season_totals(chirps, season)[args.target]
-    totals = totals.sel(year=totals["year"] >= season.record_start_year)
+    parts = issue_totals(chirps, season, args.target, start_month)
     country = xr.open_zarr(mask.country_store(domain), consolidated=False)
     flags = xr.open_zarr(mask.dry_store(season, domain), consolidated=False)
     area = mask.forecast_area(country, flags, args.target)
@@ -279,10 +342,15 @@ def main(argv: list[str] | None = None) -> None:
     table = pl.read_parquet(parquet)
 
     years, cells, mm, x = assemble(
-        totals, area, table, names, start_month, int(pool["lag_months"])
+        parts.forecast, area, table, names, start_month, int(pool["lag_months"])
     )
-    result = eof.forecast_held_out(years, mm, x, detrend, cells, args.year, settings)
-    observed = mm[years == args.year][0]  # read only now, for comparison
+    known = known_cells(parts, cells)
+    result = eof.forecast_held_out(
+        years, mm, x, detrend, cells, args.year, settings, known
+    )
+    # read only now, for comparison: the whole target of the held-out year
+    target_mm = mm if known is None else known + mm
+    observed = target_mm[years == args.year][0]
 
     out = output_dir(domain.key, season.key, args.target, start_month)
     out.mkdir(parents=True, exist_ok=True)
@@ -308,6 +376,8 @@ def main(argv: list[str] | None = None) -> None:
         "season": season.key,
         "target": args.target,
         "target_months": list(targets[args.target]),
+        "observed_months": list(parts.observed_months),
+        "forecast_months": list(parts.remaining_months),
         "start_month": start_month,
         "predictor_month_of_held_out_year": str(
             predictor_month(args.year, start_month, int(pool["lag_months"]))

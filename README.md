@@ -18,11 +18,13 @@ uv run ruff check .
 
 ## The site, locally
 
-A published forecast is written by the pipeline, for example the 2026 demonstration:
+The monthly run publishes every target of an issue: the whole season and its sub-seasons, each forecast or, once complete, observed. For example the 2026 demonstration, all five issues:
 
 ```
-uv run python -m seasonal.outputs.publish --domain ethiopia --season belg --target season --year 2026 --status demonstration
+uv run python -m seasonal.pipeline.run_monthly --domain ethiopia --season belg --year 2026 --all-issues --status demonstration --workers 4
 ```
+
+A missing hindcast is run first, which takes a while; `--year 2026 --start-month 3` runs one issue, and with no year and month the current month's issue is run. One target alone: `python -m seasonal.outputs.publish --domain ethiopia --season belg --target season --year 2026 --start-month 3 --status demonstration`.
 
 Then, in three terminals (Node 22; `npm ci` once in `frontend/`):
 

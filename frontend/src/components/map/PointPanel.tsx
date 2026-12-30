@@ -64,8 +64,38 @@ export function PointPanel({
     if (p.status === "outside_country") body = <p>{t("outsideCountry")}</p>;
     else if (p.status === "outside_season") body = <p>{t("outsideSeason")}</p>;
     else if (v === null) body = <p>{t("failed")}</p>;
-    else {
-      const skill = v.rpss === null ? "–" : number(v.rpss, locale, 2);
+    else if (p.status === "observed") {
+      // a target already complete at the issue: what fell, not a forecast
+      const category = { below: t("drier"), near: t("normal"), above: t("wetter") }[p.observed_category ?? ""];
+      body = (
+        <>
+          {category && <p className="font-semibold">{t("observedCategory", { category })}</p>}
+          <dl className="mt-2">
+            <Row
+              name={t("observedRain")}
+              value={
+                v.percent_of_normal == null || v.observed_mm == null
+                  ? "–"
+                  : t("outlookValue", {
+                      percent: `${number(v.percent_of_normal, locale)}%`,
+                      median: number(v.observed_mm, locale),
+                    })
+              }
+            />
+            <Row name={t("normalRain")} value={v.normal_mm === null ? "–" : t("normalValue", { value: number(v.normal_mm, locale) })} />
+            <Row
+              name={t("range")}
+              value={
+                v.tercile_lower_mm === null || v.tercile_upper_mm === null
+                  ? "–"
+                  : t("rangeValue", { low: number(v.tercile_lower_mm, locale), high: number(v.tercile_upper_mm, locale) })
+              }
+            />
+          </dl>
+        </>
+      );
+    } else {
+      const skill = v.rpss == null ? "–" : number(v.rpss, locale, 2);
       const normal = v.normal_mm === null ? "–" : t("normalValue", { value: number(v.normal_mm, locale) });
       const range =
         v.tercile_lower_mm === null || v.tercile_upper_mm === null
@@ -101,6 +131,9 @@ export function PointPanel({
             </>
           )}
           <dl className="mt-2 border-t border-border pt-2">
+            {v.observed_part_mm != null && (
+              <Row name={t("observedPart")} value={t("normalValue", { value: number(v.observed_part_mm, locale) })} />
+            )}
             <Row name={t("normalRain")} value={normal} />
             <Row name={t("range")} value={range} />
             <Row name={t("skill")} value={skill} />

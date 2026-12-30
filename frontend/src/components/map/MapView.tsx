@@ -6,6 +6,7 @@ import { usePathname, useSearchParams } from "next/navigation";
 import { useCallback, useState } from "react";
 import { LAYER_ORDER, WHOLE_SEASON } from "@/config/site";
 import { monthSpan, sharePercent } from "@/lib/format";
+import { isObserved } from "@/lib/kind";
 import type { Published } from "@/lib/types";
 import { Legend } from "./Legend";
 import { PointPanel } from "./PointPanel";
@@ -44,6 +45,7 @@ export function MapView({
   const target = targets.includes(params.get("target") ?? "") ? params.get("target")! : targets[0];
   const current = forecasts.find((f) => f.entry.target === target)!;
   const meta = current.meta;
+  const observed = isObserved(meta);
   const layers = LAYER_ORDER.filter((k) => k in meta.layers);
   const layer = layers.includes(params.get("layer") as (typeof layers)[number])
     ? (params.get("layer") as string)
@@ -60,17 +62,22 @@ export function MapView({
   );
   const onPick = useCallback((lat: number, lon: number) => setPicked({ lat, lon }), []);
 
-  const targetLabel = (months: number[], key: string) => {
+  const targetLabel = (months: number[], key: string, kind?: string) => {
     const span = monthSpan(months, locale, common("to"));
-    return key === WHOLE_SEASON ? t("wholeSeason", { months: span }) : span;
+    const named = key === WHOLE_SEASON ? t("wholeSeason", { months: span }) : span;
+    return isObserved({ kind }) ? t("targetObserved", { target: named }) : named;
   };
+  // An observed target's only layer is its rainfall as a percent of normal.
+  const layerName = (k: string) => (observed && k === "outlook" ? t("layers.observed") : t(`layers.${k}`));
   const s = meta.category_shares;
-  const description = t("description", {
-    layer: t(`layers.${layer}`),
-    country: countryName,
-    forecast: sharePercent(s.below + s.near + s.above, locale) ?? "0%",
-    noForecast: sharePercent(s.no_reliable_forecast, locale) ?? "0%",
-  });
+  const description = observed
+    ? t("descriptionObserved", { country: countryName })
+    : t("description", {
+        layer: layerName(layer),
+        country: countryName,
+        forecast: sharePercent(s.below + s.near + s.above, locale) ?? "0%",
+        noForecast: sharePercent(s.no_reliable_forecast, locale) ?? "0%",
+      });
 
   return (
     <div className="grid gap-4 lg:grid-cols-[1fr_300px]">
@@ -86,7 +93,7 @@ export function MapView({
               >
                 {forecasts.map((f) => (
                   <option key={f.entry.target} value={f.entry.target}>
-                    {targetLabel(f.meta.target_months, f.entry.target)}
+                    {targetLabel(f.meta.target_months, f.entry.target, f.meta.kind)}
                   </option>
                 ))}
               </select>
@@ -108,14 +115,14 @@ export function MapView({
                       : "border-border bg-surface hover:border-accent"
                   }`}
                 >
-                  {t(`layers.${k}`)}
+                  {layerName(k)}
                 </button>
               ))}
             </div>
           </fieldset>
         </div>
         <p className="text-sm text-muted">
-          {targets.length === 1 && <>{targetLabel(meta.target_months, target)} · </>}
+          {targets.length === 1 && <>{targetLabel(meta.target_months, target, meta.kind)} · </>}
           {t("tapHint")}
         </p>
         <div className="h-[60vh] min-h-[360px] overflow-hidden rounded-card border border-border lg:h-[70vh]">
@@ -137,7 +144,7 @@ export function MapView({
         <p className="sr-only">{description}</p>
       </div>
       <aside className="flex flex-col gap-4">
-        <Legend layerKey={layer} layer={meta.layers[layer]} />
+        <Legend layerKey={layer} layer={meta.layers[layer]} observed={observed} />
         {picked && (
           <PointPanel
             entry={current.entry}

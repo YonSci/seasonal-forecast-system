@@ -6,6 +6,7 @@ import { StatusBanner } from "@/components/StatusBanner";
 import { METHODOLOGY_URL, SITE_NAME } from "@/config/site";
 import { issueMonth, monthName, sharePercent } from "@/lib/format";
 import { label } from "@/lib/names";
+import { isObserved } from "@/lib/kind";
 import { getLatest } from "@/lib/published";
 
 type Props = PageProps<"/[lang]/[country]/[season]">;
@@ -55,13 +56,18 @@ export default async function SeasonHome({ params }: Props) {
   const t = await getTranslations({ locale: lang });
   const issued = issueMonth(meta.issue, lang);
   const base = `/${lang}/${country}/${season}/`;
-  const s = meta.category_shares;
+  // Reliability and method come from a forecast: the whole season, unless it
+  // is already complete at this issue.
+  const forecast = latest.find((p) => !isObserved(p.meta))?.meta;
+  const s = (forecast ?? meta).category_shares;
   const reliable = sharePercent(s.below + s.near + s.above, lang) ?? t("outlook.lessThanOne");
   const starts = meta.season_start_months ?? [meta.start_month];
   const sources = meta.data_sources ?? [];
-  const [first, last] = meta.training_years;
+  const [first, last] = forecast?.training_years ?? [0, 0];
   const [refFirst, refLast] = meta.tercile_reference_period;
-  const steps = ["step1", "step2", "step3"].filter((k) => t.has(`method.${meta.model}.${k}`));
+  const steps = forecast
+    ? ["step1", "step2", "step3"].filter((k) => t.has(`method.${forecast.model}.${k}`))
+    : [];
 
   return (
     <main className="mx-auto max-w-content px-4">
@@ -135,7 +141,7 @@ export default async function SeasonHome({ params }: Props) {
           <ol className="list-decimal space-y-2 pl-5">
             {steps.map((k) => (
               <li key={k}>
-                {t(`method.${meta.model}.${k}`, {
+                {t(`method.${forecast!.model}.${k}`, {
                   count: last - first + 1,
                   first,
                   last,

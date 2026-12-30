@@ -189,6 +189,7 @@ def get_point(
         "issue": issue,
         "target": target,
         "status_of_forecast": meta["status"],
+        "kind": meta.get("kind", "forecast"),
         "query": {"lat": lat, "lon": lon},
         "cell": {"lat": c_lat, "lon": c_lon},
     }
@@ -198,6 +199,8 @@ def get_point(
     else:
         body["status"] = row.pop("status")
         body["most_likely"] = row.pop("most_likely")
+        if "observed_category" in row:  # a target already complete at the issue
+            body["observed_category"] = row.pop("observed_category")
         row.pop("lat"), row.pop("lon")
         body["values"] = row
     return ORJSONResponse(body, headers={"Cache-Control": CACHE})

@@ -35,13 +35,15 @@ from seasonal import config
 from seasonal.data import mask
 from seasonal.data.chirps import open_chirps
 from seasonal.data.ersst import open_ersst
-from seasonal.data.targets import season_totals, target_months
+from seasonal.data.targets import target_months
 from seasonal.models import cca
 from seasonal.models import eof_baseline as eof
 from seasonal.models.run_heldout import (
     _git_commit,
     assemble,
-    check_no_observed_part,
+    check_has_forecast_part,
+    issue_totals,
+    known_cells,
     predictor_month,
 )
 from seasonal.predictors import indices
@@ -152,21 +154,27 @@ def main(argv: list[str] | None = None) -> None:
     start_month = args.start_month or season.start_months[0]
     if start_month not in season.start_months:
         raise SystemExit(f"start month must be one of {season.start_months}")
-    check_no_observed_part(targets[args.target], start_month)
+    check_has_forecast_part(args.target, targets[args.target], start_month)
     pool = config.predictor_pool(season.key, domain.key)
     lag = int(pool["lag_months"])
 
     chirps = open_chirps(domain)
-    totals = season_totals(chirps, season)[args.target]
-    totals = totals.sel(year=totals["year"] >= season.record_start_year)
+    parts = issue_totals(chirps, season, args.target, start_month)
+    if parts.known is not None and args.model != "eof_baseline":
+        raise SystemExit(
+            f"{args.model}: issues with an observed part are run for the EOF "
+            "baseline only (decision of 2026-12-30)"
+        )
     country = xr.open_zarr(mask.country_store(domain), consolidated=False)
     flags = xr.open_zarr(mask.dry_store(season, domain), consolidated=False)
     area = mask.forecast_area(country, flags, args.target)
     parquet, _ = indices.output_paths()
     names = list(pool["predictors"])
     years, cells, mm, x = assemble(
-        totals, area, pl.read_parquet(parquet), names, start_month, lag
+        parts.forecast, area, pl.read_parquet(parquet), names, start_month, lag
     )
+    known = known_cells(parts, cells)
+    target_mm = mm if known is None else known + mm  # what the hindcast is scored on
 
     if args.model == "eof_baseline":
         definitions = config.predictor_settings()["predictors"]
@@ -180,9 +188,19 @@ def main(argv: list[str] | None = None) -> None:
             detrend=detrend,
             cells=cells,
             settings=settings,
+            known_mm=known,
         )
+        parts_key = () if known is None else (known,)  # unchanged without one
         key = hindcast.fingerprint(
-            args.model, years, mm, x, detrend, cells.lat, cells.lon, settings
+            args.model,
+            years,
+            mm,
+            x,
+            detrend,
+            cells.lat,
+            cells.lon,
+            settings,
+            *parts_key,
         )
     else:
         settings = config.cca_settings()
@@ -212,13 +230,15 @@ def main(argv: list[str] | None = None) -> None:
 
     out = output_dir(args.model, domain.key, season.key, args.target, start_month)
     results = hindcast.run(fn, years, out / "cache", key, workers=args.workers)
-    ds = hindcast.to_dataset(results, cells, mm)
+    ds = hindcast.to_dataset(results, cells, target_mm)
     ds.attrs = {
         "model": args.model,
         "domain": domain.key,
         "season": season.key,
         "target": args.target,
         "start_month": start_month,
+        "observed_months": list(parts.observed_months),
+        "forecast_months": list(parts.remaining_months),
         "design": "leave-one-year-out; each year forecast from all the other years",
     }
     ds.to_zarr(out / "hindcast.zarr", mode="w", consolidated=False)
@@ -243,6 +263,8 @@ def main(argv: list[str] | None = None) -> None:
         "season": season.key,
         "target": args.target,
         "start_month": start_month,
+        "observed_months": list(parts.observed_months),
+        "forecast_months": list(parts.remaining_months),
         "predictors": names if args.model == "eof_baseline" else "ERSST field",
         "settings": repr(settings),
         "periods": {},

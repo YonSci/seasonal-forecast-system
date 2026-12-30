@@ -22,6 +22,14 @@ number of components (lowest area-weighted error of the rebuilt standardised
 field) and give the forecast width at each cell (root mean square error in
 square-root rainfall). The held-out year's rainfall is never read.
 
+At an issue with months of the target already observed, the model is fitted
+on the total of the months remaining, and ``known_mm``, the observed total of
+the months past, is added to its forecast (decisions of 2026-12-30): the
+target's tercile boundaries and median come from known plus remaining over
+the training years, and its probabilities from ``combined_probabilities``.
+The held-out year's observed part is read, as it is known at the issue; its
+months remaining are not.
+
 Nothing here reads or writes files.
 """
 
@@ -293,6 +301,31 @@ def tercile_probabilities(
     return np.stack([below, 1.0 - below - above, above])
 
 
+def combined_probabilities(
+    centre: np.ndarray,
+    width: np.ndarray,
+    known_mm: np.ndarray,
+    bounds_mm: np.ndarray,
+) -> np.ndarray:
+    """(3, cell) categories of the observed part plus the forecast of the rest.
+
+    The months remaining have the forecast N(centre, width) in square-root
+    rainfall; their total in mm is the square of it, zero where it is negative.
+    The target total is known_mm plus that, so it lies below a boundary B
+    exactly when the remaining total lies below B - known_mm: never if that is
+    not positive, else with probability Phi((sqrt(B - known_mm) - centre) / width)
+    (decision of 2026-12-30).
+    """
+
+    def below(bound: np.ndarray) -> np.ndarray:
+        rest = bound - known_mm
+        p = normal_cdf((np.sqrt(np.clip(rest, 0.0, None)) - centre) / width)
+        return np.where(rest > 0, p, 0.0)
+
+    lower, upper = below(bounds_mm[0]), below(bounds_mm[1])
+    return np.stack([lower, upper - lower, 1.0 - upper])
+
+
 def category(value: np.ndarray, bounds: np.ndarray) -> np.ndarray:
     """0 below the lower boundary, 2 above the upper, 1 otherwise."""
     return np.where(value < bounds[0], 0, np.where(value > bounds[1], 2, 1))
@@ -311,6 +344,7 @@ class HeldOut:
     bounds_mm: np.ndarray  # (2, cell) tercile boundaries of the training years
     probabilities: np.ndarray  # (3, cell) below, near, above
     training_median_mm: np.ndarray  # (cell,) median total of the training years
+    known_mm: np.ndarray | None = None  # (cell,) observed part of the held-out year
 
 
 def _fit_and_predict(
@@ -345,6 +379,36 @@ def _fit_and_predict(
     return outer, k, errors, selected, width, centre
 
 
+def _target_outputs(
+    centre: np.ndarray,
+    width: np.ndarray,
+    bounds_mm: np.ndarray,
+    known_new: np.ndarray | None,
+) -> tuple[np.ndarray, np.ndarray]:
+    """The median in mm and the probabilities of the whole target.
+
+    Without an observed part the target is the months forecast. With one, the
+    observed part is added (decision of 2026-12-30).
+    """
+    remaining_median = np.clip(centre, 0.0, None) ** 2
+    if known_new is None:
+        return remaining_median, tercile_probabilities(
+            centre, width, np.sqrt(bounds_mm)
+        )
+    return known_new + remaining_median, combined_probabilities(
+        centre, width, known_new, bounds_mm
+    )
+
+
+def _check_known(known_mm: np.ndarray | None, totals_mm: np.ndarray) -> None:
+    if known_mm is None:
+        return
+    if known_mm.shape != totals_mm.shape:
+        raise ValueError("the observed part and the totals differ in shape")
+    if (known_mm < 0).any() or not np.isfinite(known_mm).all():
+        raise ValueError("the observed part must be finite and non-negative")
+
+
 def forecast_held_out(
     years: np.ndarray,
     totals_mm: np.ndarray,
@@ -353,19 +417,31 @@ def forecast_held_out(
     cells: Cells,
     held_out: int,
     settings: EofSettings,
+    known_mm: np.ndarray | None = None,
 ) -> HeldOut:
     """Forecast one held-out year from all the other years.
 
-    totals_mm is (year, cell). Its row for the held-out year is not read: only
-    the training rows are passed on, and only the held-out predictor row is used.
+    totals_mm is (year, cell): the totals of the months forecast. Its row for
+    the held-out year is not read: only the training rows are passed on, and
+    only the held-out predictor row is used.
+
+    known_mm, when given, is (year, cell): the observed total of the months of
+    the target already past at the issue. The target is known_mm plus
+    totals_mm; its tercile boundaries and median come from the training years.
+    The held-out year's row of known_mm is read, because those months are
+    observed when the forecast is issued.
     """
     years = np.asarray(years)
+    _check_known(known_mm, totals_mm)
     train = training_mask(years, held_out)
     t_years, t_mm, t_x = years[train], totals_mm[train], x[train]
     outer, k, errors, selected, width, centre = _fit_and_predict(
         t_years, t_mm, t_x, x[~train][0], int(held_out), detrend, cells, settings
     )
-    bounds = tercile_bounds_mm(t_mm)
+    t_target = t_mm if known_mm is None else known_mm[train] + t_mm
+    known_new = None if known_mm is None else known_mm[~train][0]
+    bounds = tercile_bounds_mm(t_target)
+    median, probabilities = _target_outputs(centre, width, bounds, known_new)
     return HeldOut(
         year=int(held_out),
         fit=outer,
@@ -374,10 +450,11 @@ def forecast_held_out(
         inner_selected=selected,
         width=width,
         centre=centre,
-        median_mm=np.clip(centre, 0.0, None) ** 2,
+        median_mm=median,
         bounds_mm=bounds,
-        probabilities=tercile_probabilities(centre, width, np.sqrt(bounds)),
-        training_median_mm=np.median(t_mm, axis=0),
+        probabilities=probabilities,
+        training_median_mm=np.median(t_target, axis=0),
+        known_mm=known_new,
     )
 
 
@@ -397,6 +474,7 @@ class Issue:
     bounds_mm: np.ndarray  # (2, cell) tercile boundaries of the reference years
     normal_mm: np.ndarray  # (cell,) median total of the reference years
     probabilities: np.ndarray
+    known_mm: np.ndarray | None = None  # (cell,) observed part of season_year
 
 
 def forecast_issue(
@@ -409,15 +487,23 @@ def forecast_issue(
     cells: Cells,
     reference_years: tuple[int, int],
     settings: EofSettings,
+    known_mm: np.ndarray | None = None,
+    known_new: np.ndarray | None = None,
 ) -> Issue:
     """The published forecast of season_year (methodology, Validation and Stage 1).
 
     Trained on every year before season_year; rows of season_year or later in
-    totals_mm and x are not read. x_new is the predictor row of the issue. The
-    categories come from the fixed reference period, which must lie wholly
-    inside the training years (decision of 2026-12-22).
+    totals_mm, known_mm and x are not read. x_new is the predictor row of the
+    issue. The categories come from the fixed reference period, which must lie
+    wholly inside the training years (decision of 2026-12-22).
+
+    With an observed part, known_mm is (year, cell) as for forecast_held_out
+    and known_new is the observed part of season_year (decision of 2026-12-30).
     """
     years = np.asarray(years)
+    if (known_mm is None) != (known_new is None):
+        raise ValueError("give both known_mm and known_new, or neither")
+    _check_known(known_mm, totals_mm)
     train = years < season_year
     t_years, t_mm, t_x = years[train], totals_mm[train], x[train]
     r0, r1 = reference_years
@@ -437,7 +523,15 @@ def forecast_issue(
         cells,
         settings,
     )
-    bounds = tercile_bounds_mm(t_mm[ref])
+    t_target = t_mm if known_mm is None else known_mm[train] + t_mm
+    if known_new is not None:
+        known_new = np.asarray(known_new, float)
+        if known_new.shape != (cells.size,) or (known_new < 0).any():
+            raise ValueError("known_new must be one non-negative value per cell")
+        if not np.isfinite(known_new).all():
+            raise ValueError("the observed part of the issue year is missing at a cell")
+    bounds = tercile_bounds_mm(t_target[ref])
+    median, probabilities = _target_outputs(centre, width, bounds, known_new)
     return Issue(
         year=int(season_year),
         fit=outer,
@@ -446,11 +540,12 @@ def forecast_issue(
         inner_selected=selected,
         width=width,
         centre=centre,
-        median_mm=np.clip(centre, 0.0, None) ** 2,
+        median_mm=median,
         reference_years=(int(r0), int(r1)),
         bounds_mm=bounds,
-        normal_mm=np.median(t_mm[ref], axis=0),
-        probabilities=tercile_probabilities(centre, width, np.sqrt(bounds)),
+        normal_mm=np.median(t_target[ref], axis=0),
+        probabilities=probabilities,
+        known_mm=known_new,
     )
 
 
@@ -462,11 +557,22 @@ def hindcast_year(
     detrend: np.ndarray,
     cells: Cells,
     settings: EofSettings,
+    known_mm: np.ndarray | None = None,
 ) -> dict:
-    """One year of a leave-one-year-out hindcast, in the form the hindcast runner stores."""
-    r = forecast_held_out(years, totals_mm, x, detrend, cells, held_out, settings)
+    """One year of a leave-one-year-out hindcast, in the form the hindcast runner stores.
+
+    ``centre`` is the forecast of the whole target in square-root rainfall,
+    which the deterministic scores compare with the observed target. Without
+    an observed part it is the model's centre. With one, it is the square root
+    of the target's median, the observed part plus the median of the months
+    remaining; ``width`` stays that of the months remaining.
+    """
+    r = forecast_held_out(
+        years, totals_mm, x, detrend, cells, held_out, settings, known_mm
+    )
+    centre = r.centre if r.known_mm is None else np.sqrt(r.median_mm)
     return {
-        "centre": r.centre,
+        "centre": centre,
         "width": r.width,
         "bounds_mm": r.bounds_mm,
         "probabilities": r.probabilities,

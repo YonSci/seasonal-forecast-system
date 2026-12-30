@@ -2,6 +2,7 @@ import { CloudDrizzle, CloudRain, Cloudy } from "lucide-react";
 import { getTranslations } from "next-intl/server";
 import { WHOLE_SEASON } from "@/config/site";
 import { monthSpan, sharePercent } from "@/lib/format";
+import { isObserved } from "@/lib/kind";
 import type { ForecastMeta } from "@/lib/types";
 
 type Row = {
@@ -11,7 +12,10 @@ type Row = {
   icon?: typeof CloudRain;
 };
 
-/** The share of the country where each outcome is most likely, in words and a bar. */
+/**
+ * The share of the country where each outcome is most likely, in words and a
+ * bar; for a target already complete, the share where each outcome happened.
+ */
 export async function OutlookCard({
   lang,
   meta,
@@ -24,23 +28,33 @@ export async function OutlookCard({
   const t = await getTranslations({ locale: lang, namespace: "outlook" });
   const common = await getTranslations({ locale: lang, namespace: "common" });
   const s = meta.category_shares;
+  const observed = isObserved(meta);
   const rows: Row[] = [
     { key: "drier", share: s.below, fill: "bg-drier", icon: CloudDrizzle },
     { key: "normal", share: s.near, fill: "bg-normal", icon: Cloudy },
     { key: "wetter", share: s.above, fill: "bg-wetter", icon: CloudRain },
-    { key: "noForecast", share: s.no_reliable_forecast, fill: "bg-no-forecast" },
   ];
+  if (!observed) {
+    rows.push({ key: "noForecast", share: s.no_reliable_forecast, fill: "bg-no-forecast" });
+  }
   if (s.outside_season > 0) {
     rows.push({ key: "outsideSeason", share: s.outside_season, fill: "bg-transparent" });
   }
   const months = monthSpan(meta.target_months, lang, common("to"));
-  const title = meta.target === WHOLE_SEASON ? t("wholeSeason", { months }) : t("subSeason", { months });
+  const named = meta.target === WHOLE_SEASON ? t("wholeSeason", { months }) : t("subSeason", { months });
+  const title = observed ? t("observedTitle", { title: named }) : named;
+  const past = meta.observed_months ?? [];
   const percent = (v: number) => sharePercent(v, lang) ?? t("lessThanOne");
 
   return (
     <article className="rounded-card border border-border bg-surface p-5">
       <h3 className={large ? "text-xl font-semibold" : "text-lg font-semibold"}>{title}</h3>
-      <p className="mt-1 text-sm text-muted">{t("explain")}</p>
+      <p className="mt-1 text-sm text-muted">{observed ? t("explainObserved") : t("explain")}</p>
+      {!observed && past.length > 0 && (
+        <p className="mt-1 text-sm text-muted">
+          {t("includesObserved", { months: monthSpan(past, lang, common("to")) })}
+        </p>
+      )}
       <div className="mt-4 flex h-3 w-full gap-0.5 overflow-hidden rounded-full" aria-hidden>
         {rows
           .filter((r) => r.share > 0)

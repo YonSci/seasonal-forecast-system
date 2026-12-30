@@ -36,10 +36,10 @@ def test_predictor_month_is_the_month_before_the_issue():
     assert run.predictor_month(2017, 3, 2) == dt.date(2017, 1, 1)
 
 
-def test_issues_with_an_observed_part_are_refused():
-    run.check_no_observed_part((2, 3, 4, 5), 2)
-    with pytest.raises(NotImplementedError, match="phase 6"):
-        run.check_no_observed_part((2, 3, 4, 5), 3)
+def test_only_a_complete_target_is_refused_a_forecast():
+    run.check_has_forecast_part("season", (2, 3, 4, 5), 5)  # May still to come
+    with pytest.raises(ValueError, match="published as observed"):
+        run.check_has_forecast_part("FM", (2, 3), 4)
 
 
 def test_sample_run_from_assembly_to_output():

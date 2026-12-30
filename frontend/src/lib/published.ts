@@ -56,17 +56,30 @@ export async function getChoices(): Promise<Choice[]> {
   return [...seen.values()];
 }
 
-/** The latest issue of a country and season, one entry per target, whole season first. */
+/**
+ * The latest issue of a country and season, one entry per target: the whole
+ * season first, then the sub-seasons in the order of the season's
+ * configuration. Only the latest issue is shown, as each issue replaces the
+ * one before (decision of 2026-12-30).
+ */
 export async function getLatest(country: string, season: string): Promise<Published[]> {
   const entries = (await getCatalog()).forecasts.filter(
     (f) => f.domain === country && f.season === season,
   );
   if (entries.length === 0) return [];
   const issue = entries.map((e) => e.issue).sort().at(-1);
-  const latest = entries
-    .filter((e) => e.issue === issue)
-    .sort((a, b) => Number(b.target === WHOLE_SEASON) - Number(a.target === WHOLE_SEASON));
-  return Promise.all(latest.map(async (entry) => ({ entry, meta: await getMeta(entry) })));
+  const latest = await Promise.all(
+    entries
+      .filter((e) => e.issue === issue)
+      .map(async (entry) => ({ entry, meta: await getMeta(entry) })),
+  );
+  const order = (p: Published) => {
+    if (p.entry.target === WHOLE_SEASON) return -1;
+    const keys = Object.keys(p.meta.season_targets ?? {});
+    const i = keys.indexOf(p.entry.target);
+    return i < 0 ? keys.length : i;
+  };
+  return latest.sort((a, b) => order(a) - order(b));
 }
 
 export async function getOutline(country: string): Promise<string | null> {

@@ -49,7 +49,10 @@
     "wetter": "Wetter than usual",
     "noForecast": "No reliable forecast",
     "outsideSeason": "Outside the season (too dry)",
-    "lessThanOne": "under 1%"
+    "lessThanOne": "under 1%",
+    "observedTitle": "{title}: rainfall that fell",
+    "explainObserved": "Share of the country where the rainfall that fell was drier, near normal or wetter than usual.",
+    "includesObserved": "Includes the rainfall already measured in {months}."
   },
   "reliable": {
     "heading": "How reliable it is",
@@ -102,14 +105,16 @@
       "prob_below": "Chance of a drier season",
       "prob_near": "Chance of a normal season",
       "prob_above": "Chance of a wetter season",
-      "skill": "Reliability"
+      "skill": "Reliability",
+      "observed": "Rainfall that fell"
     },
     "legend": {
       "outlook": "Expected rainfall, % of normal",
       "prob_below": "Chance of a drier than usual season, %",
       "prob_near": "Chance of a near normal season, %",
       "prob_above": "Chance of a wetter than usual season, %",
-      "skill": "Skill score (RPSS): 0 is no better than the usual rainfall, 1 is perfect"
+      "skill": "Skill score (RPSS): 0 is no better than the usual rainfall, 1 is perfect",
+      "observed": "Rainfall that fell, % of normal"
     },
     "below": "under {value}",
     "above": "{value} or more",
@@ -121,7 +126,9 @@
     "description": "Map of {layer} for {country}. Over {forecast} of the country there is a forecast; over {noForecast} there is no reliable forecast.",
     "attribution": "Border: geoBoundaries (ODbL)",
     "tapHint": "Tap or click a place to read its values.",
-    "back": "Back to the outlook"
+    "back": "Back to the outlook",
+    "targetObserved": "{target} (already measured)",
+    "descriptionObserved": "Map of the rainfall that fell in {country}, as a share of normal."
   },
   "point": {
     "heading": "At {lat}, {lon}",
@@ -143,6 +150,9 @@
     "normalValue": "{value} mm",
     "range": "Normal range",
     "rangeValue": "{low} to {high} mm",
-    "skill": "Skill score (RPSS)"
+    "skill": "Skill score (RPSS)",
+    "observedCategory": "Measured: {category}",
+    "observedRain": "Rainfall that fell",
+    "observedPart": "Already measured"
   }
 }
