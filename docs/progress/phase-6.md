@@ -2,7 +2,7 @@
 
 Status: **built, for review.**
 - **Part A** (the sub-seasons, the five issues, the site) was committed as `6f70889` on 2026-12-30; CI passed on Linux (run 52713761844, 56 s). Every hindcast was rescored from its cache at that commit, and all five issues were republished.
-- **Part B** (preliminary CHIRPS and the CCA benchmark for every issue) is built and tested, **not committed**; see "Part B" in each section.
+- **Part B** (preliminary CHIRPS and the CCA benchmark for every issue) was committed as `1d80ead` on 2026-12-30; CI passed on Linux (run 52745444789: 151 passed in 38.88 s, about a minute per job). All 13 CCA hindcasts were rescored from their cache at that commit. See "Part B" in each section.
 
 All three targets and all five start months run from configuration with one command, and the 2026 demonstration of every issue is published and shown on the site (latest issue). The EOF baseline and the CCA benchmark were run for every target and start month that has a forecast part: 12 leave-one-year-out hindcasts each.
 
@@ -246,6 +246,7 @@ Screenshots of that scratch site: `site_home_{desktop,phone}_preliminary.png` an
 
 - **Runs:** 13, all exit 0, 97 to 752 s each. The whole season from January was rescored from the phase 4 cache in 4 s, as its fingerprint is unchanged. Log: `data/outputs/logs/phase6_cca.log`.
 - **Code recorded:** the runs used the part B working tree, recorded as `6f70889` plus a dirty marker. The log holds the SHA-256 of the four model and validation files.
+- **Rescore at `1d80ead`:** all 13 runs exit 0 with "46 years from the cache, 0 to run", 58 to 93 s each, mostly reading and writing. The country RPSS is identical to the table below to three decimals, and all 13 `skill.json` files record `code_commit 1d80ead…`. Log: `data/outputs/logs/phase6_cca_rescore.log`.
 
 Country area averages, 1981 to 2026, EOF baseline against CCA:
 
@@ -312,7 +313,7 @@ Checked section by section.
 
    Should these sentences change with the issue, for example "Includes the rainfall already measured…"?
 4. **Stale hindcasts.** `run_monthly` runs a hindcast only when its files are missing. A hindcast fitted on older code or configuration would be reused. Proposal: always call `run_skill`; when its cache fingerprint matches, it rescores in seconds, and when it doesn't, it refits.
-5. **Recording the commit:** done for part A (`6f70889`). For part B, the 12 CCA hindcasts are rescored from the cache after its commit, which takes seconds.
+5. **Recording the commit:** done for part A (`6f70889`) and for part B (`1d80ead`, all 13 CCA hindcasts). Each is a rescore from the cache after a commit; should that step become part of the commit routine, or of the monthly run (see 4)?
 6. **The CCA observed-part rule:** the same as the EOF baseline's, applied to CCA unchanged. Confirm or change.
 7. **CCA ahead of the EOF baseline** in 7 of 13 cases on RPSS, notably April to May, where the EOF baseline is negative. Nothing changes now, since the published model stays the EOF baseline. It matters for phase 7, whose hybrid is built on the EOF baseline as "the" statistical model. Should phase 7 also try CCA as the statistical part?
 8. **The preliminary label's wording:** "The rainfall of {months} is a first estimate and may change." I chose "first estimate" over "preliminary" as plainer language. Change it if you prefer.
@@ -325,6 +326,5 @@ Checked section by section.
 - **The automatic download of preliminary CHIRPS** in the monthly run: phase 8, with the schedule.
 - **CCA skill maps and reliability figures** for the new hindcasts; the numbers are in each `skill.json`.
 - **Reliability diagram figures** for the 12 hindcasts; the numbers are in each `skill.json`.
-- **Part B:** the commit, CI on Linux, and the rescore of the CCA hindcasts at that commit.
 - **Scheduling, R2 and deployment:** phase 8. Nothing is deployed.
 - **Languages:** the 12 new strings (10 in part A, 2 in part B) exist in English only.
