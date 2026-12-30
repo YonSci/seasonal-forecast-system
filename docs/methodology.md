@@ -147,6 +147,8 @@ Canonical correlation analysis between the SST field and the rainfall field is r
 
 The statistical map and the calibrated dynamical map are combined. Weights come from cross-validated skill over the common 1993 to 2016 period; equal weights are used where the skill difference is small.
 
+The hybrid is built twice, once with the EOF baseline and once with CCA as its statistical part, and both are scored per target and start month against the baseline and each calibrated system. CCA was ahead of the EOF baseline in 7 of 13 target and start-month cases on RPSS in phase 6 (decision of 2026-12-30). Which statistical part the published hybrid uses is not yet decided; see Open decisions.
+
 ### Stage 4: Machine-learning comparison (optional)
 
 - A U-Net is trained on the C3S hindcast ensemble members, not on observations alone. Several systems, many members and 24 years give thousands of samples; 46 observed seasons do not.
@@ -198,6 +200,7 @@ Issues with an observed part (decisions of 2026-12-30):
 - **The months remaining are their own model.** When some months of a target are already observed, the EOF baseline is fitted on the total of the months remaining (March to May for the March issue of the whole season, May alone for its May issue), with its own leave-one-year-out hindcast. Its forecast distribution in square-root rainfall is added to the observed total of the months past, in millimetres, and the sum is judged against the tercile boundaries of the whole target. The forecast median of the target is the observed part plus the median of the months remaining.
 - **The sub-seasons follow the same rule.** A sub-season with part of it observed (February to March in the March issue, April to May in the May issue) is the observed months plus the forecast of the months remaining, judged against that sub-season's own tercile boundaries. Each sub-season keeps its own dry mask.
 - **A complete sub-season is published as observed.** It is shown as a map of the observed rainfall as a percent of normal, in the colours of the outlook map, with the observed category (below, near or above normal) of each cell. It has no chances or skill layers, because nothing is forecast.
+- **The CCA benchmark follows the same rule.** For an issue with an observed part, CCA is fitted on the total of the months remaining, its forecast distribution is added to the observed total of the months past, and the sum is judged against the tercile boundaries of the whole target, exactly as for the EOF baseline (decision of 2026-12-30).
 - **The site shows the latest issue.** Every issue of a season year is published; the site shows only the latest one, as each issue replaces the one before, with a menu for the whole season and the two sub-seasons.
 
 Preliminary CHIRPS (decisions of 2026-12-30):
@@ -630,6 +633,7 @@ These points are not yet fixed and change the details above.
 - [x] Observed SST product: ERSST v5 (decided 2026-12-22).
 - [x] Level of the upper-level jet wind: 200 hPa (decided 2026-12-22).
 - [ ] Which C3S systems to download for the skill screening.
+- [ ] Statistical part of the published hybrid: the EOF baseline or CCA, and the rule for choosing, after both hybrids are scored in phase 7.
 - [x] Reference period for the tercile categories: all training years inside cross-validation; a fixed 1991 to 2020 for the published forecast (decided 2026-12-22).
 - [ ] Access to ENACTS from the Ethiopian Meteorological Institute.
 - [ ] Whether to run the U-Net stage at all.

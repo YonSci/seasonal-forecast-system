@@ -293,7 +293,7 @@ Checked section by section.
 - **Bias correction and calibration (C3S):** not in this phase.
 - **Frontend, Landing page:** content comes from the metadata. Two sentences are now inaccurate at later issues (Open question 3). English only, as in phase 5.
 - **System architecture:** none. The API still only reads stored files; `test_api_imports_no_pipeline_or_numerical_package` passes.
-- **Build order and safeguards, Benchmarks:** in part B the CCA benchmark is run for every target and issue, with the same observed-part rule. That rule was decided for the EOF baseline; I applied it to CCA unchanged, and it needs your confirmation (Open question 6).
+- **Build order and safeguards, Benchmarks:** in part B the CCA benchmark is run for every target and issue, with the same observed-part rule. That rule was decided for the EOF baseline; I applied it to CCA unchanged, and it was confirmed on 2026-12-30 (Open question 6), so it is no longer a deviation.
 - **Archive rule:** unchanged. These are demonstrations, labelled as such and not archived as issued forecasts.
 
 ## 5. Open questions
@@ -314,8 +314,8 @@ Checked section by section.
    Should these sentences change with the issue, for example "Includes the rainfall already measured…"?
 4. **Stale hindcasts.** `run_monthly` runs a hindcast only when its files are missing. A hindcast fitted on older code or configuration would be reused. Proposal: always call `run_skill`; when its cache fingerprint matches, it rescores in seconds, and when it doesn't, it refits.
 5. **Recording the commit:** done for part A (`6f70889`) and for part B (`1d80ead`, all 13 CCA hindcasts). Each is a rescore from the cache after a commit; should that step become part of the commit routine, or of the monthly run (see 4)?
-6. **The CCA observed-part rule:** the same as the EOF baseline's, applied to CCA unchanged. Confirm or change.
-7. **CCA ahead of the EOF baseline** in 7 of 13 cases on RPSS, notably April to May, where the EOF baseline is negative. Nothing changes now, since the published model stays the EOF baseline. It matters for phase 7, whose hybrid is built on the EOF baseline as "the" statistical model. Should phase 7 also try CCA as the statistical part?
+6. **The CCA observed-part rule:** the same as the EOF baseline's, applied to CCA unchanged. **Answered 2026-12-30: keep it;** recorded in the methodology under "Issues with an observed part".
+7. **CCA ahead of the EOF baseline** in 7 of 13 cases on RPSS, notably April to May, where the EOF baseline is negative. Nothing changes now, since the published model stays the EOF baseline. It matters for phase 7, whose hybrid is built on the EOF baseline as "the" statistical model. Should phase 7 also try CCA as the statistical part? **Answered 2026-12-30: yes;** phase 7 builds the hybrid with each and scores both, recorded under "Stage 3: Hybrid". Which one is published is a new open decision in the methodology.
 8. **The preliminary label's wording:** "The rainfall of {months} is a first estimate and may change." I chose "first estimate" over "preliminary" as plainer language. Change it if you prefer.
 9. **Still open from earlier phases:**
    - phase 5: the home wording in `en.json`, a keyboard way to choose a place on the map, the screenshot test in CI;
