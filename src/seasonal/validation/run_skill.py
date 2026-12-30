@@ -160,11 +160,6 @@ def main(argv: list[str] | None = None) -> None:
 
     chirps = open_chirps(domain)
     parts = issue_totals(chirps, season, args.target, start_month)
-    if parts.known is not None and args.model != "eof_baseline":
-        raise SystemExit(
-            f"{args.model}: issues with an observed part are run for the EOF "
-            "baseline only (decision of 2026-12-30)"
-        )
     country = xr.open_zarr(mask.country_store(domain), consolidated=False)
     flags = xr.open_zarr(mask.dry_store(season, domain), consolidated=False)
     area = mask.forecast_area(country, flags, args.target)
@@ -215,7 +210,9 @@ def main(argv: list[str] | None = None) -> None:
             cells=cells,
             sst_cells=sst_cells,
             settings=settings,
+            known_mm=known,
         )
+        parts_key = () if known is None else (known,)  # unchanged without one
         key = hindcast.fingerprint(
             args.model,
             years,
@@ -226,6 +223,7 @@ def main(argv: list[str] | None = None) -> None:
             sst_cells.lat,
             sst_cells.lon,
             settings,
+            *parts_key,
         )
 
     out = output_dir(args.model, domain.key, season.key, args.target, start_month)

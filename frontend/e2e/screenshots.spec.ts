@@ -151,3 +151,29 @@ async function pixelOf(page: Page, p: { lat: number; lon: number }) {
     y: ((y(n) - y(p.lat)) / (y(n) - y(s))) * box.height,
   };
 }
+
+test("a forecast with preliminary rainfall says so", async ({ page, request }, info) => {
+  const errors = watchErrors(page);
+  const metas = await Promise.all(
+    (await latest(request)).map(async (e) => ({
+      entry: e,
+      meta: await (await request.get(`${API}/v1/forecasts/${e.domain}/${e.season}/${e.issue}/${e.target}`)).json(),
+    })),
+  );
+  const prelim = metas.filter((m) => (m.meta.preliminary_months ?? []).length > 0);
+  test.skip(prelim.length === 0, "the latest issue uses no preliminary rainfall");
+  await setTheme(page, "light");
+  await page.goto(HOME);
+  // one line per card whose forecast used preliminary rainfall
+  await expect(page.getByText(/is a first estimate and may change\.$/)).toHaveCount(prelim.length);
+  await page.screenshot({ path: `${FIGURES}/site_home_${info.project.name}_preliminary.png`, fullPage: true });
+  const season = prelim.find((m) => m.entry.target === "season") ?? prelim[0];
+  await page.goto(`${MAP}?target=${season.entry.target}`);
+  await mapIdle(page);
+  await page.getByTestId("forecast-map").click({ position: await pixelOf(page, ADDIS) });
+  const panel = page.getByRole("region", { name: /^At / });
+  await expect(panel).toContainText("is a first estimate and may change.", { timeout: 30_000 });
+  await mapIdle(page);
+  await mapShot(page, `site_map_${info.project.name}_preliminary`, true);
+  expect(errors).toEqual([]);
+});

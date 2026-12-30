@@ -55,7 +55,7 @@ from rasterio.features import shapes
 
 from seasonal import config
 from seasonal.data import mask
-from seasonal.data.chirps import open_chirps
+from seasonal.data.chirps import open_chirps, open_preliminary
 from seasonal.data.targets import issue_parts, season_totals, target_months
 from seasonal.models import eof_baseline as eof
 from seasonal.models.run_heldout import (
@@ -624,6 +624,7 @@ def publish(
     predictor_config = config.predictor_settings()
     definitions = predictor_config["predictors"]
     chirps = open_chirps(domain)
+    preliminary = open_preliminary(domain)
     country = xr.open_zarr(mask.country_store(domain), consolidated=False)
     flags = xr.open_zarr(mask.dry_store(season, domain), consolidated=False)
     area = mask.forecast_area(country, flags, target)
@@ -645,12 +646,14 @@ def publish(
     }
 
     if not remaining_months:
-        fields, extra, archive = _observed(chirps, season, target, season_year, area)
+        fields, extra, archive = _observed(
+            chirps, season, target, season_year, area, preliminary
+        )
         fields = build_observed_fields(*fields, inside_country=inside_country)
         context |= extra | {
             "created_utc": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
             "code_commit": _git_commit(),
-            "inputs": inputs,
+            "inputs": inputs | extra["inputs"],
         }
         meta = write_outputs(fields, out, maps, context)
         write_outline(domain, root)
@@ -670,13 +673,11 @@ def publish(
 
     years, cells, mm, x = assemble(parts.forecast, area, table, names, start_month, lag)
     known = known_cells(parts, cells)
-    known_new = (
-        None
-        if known is None
-        else cells.take(observed_part(chirps, observed_months, season_year)).astype(
-            float
-        )
-    )
+    known_new, preliminary_months = None, ()
+    if known is not None:
+        part = observed_part(chirps, observed_months, season_year, preliminary)
+        known_new = cells.take(part.total).astype(float)
+        preliminary_months = part.preliminary_months
     x_new = predictor_rows(table, names, np.array([season_year]), start_month, lag)[0]
     issue = eof.forecast_issue(
         years,
@@ -701,9 +702,12 @@ def publish(
         "tercile_reference_period": list(issue.reference_years),
         "components_kept": issue.k,
         "skill_mask": skill_source,
+        "preliminary_months": list(preliminary_months),
         "created_utc": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
         "code_commit": _git_commit(),
-        "inputs": inputs | {"indices_created_utc": side.get("created_utc")},
+        "inputs": inputs
+        | {"indices_created_utc": side.get("created_utc")}
+        | _preliminary_inputs(preliminary, season_year, preliminary_months),
     }
     meta = write_outputs(fields, out, maps, context)
     write_outline(domain, root)
@@ -717,12 +721,24 @@ def publish(
     return meta
 
 
+def _preliminary_inputs(
+    preliminary: xr.Dataset | None, season_year: int, months: tuple[int, ...]
+) -> dict:
+    """The preliminary CHIRPS files used, by name, size and SHA-256; {} if none."""
+    if not months:
+        return {}
+    names = {f"chirps-v3.0.{season_year:04d}.{m:02d}.tif" for m in months}
+    files = json.loads(preliminary.attrs["source_files"])
+    return {"chirps_preliminary_files": [f for f in files if f["name"] in names]}
+
+
 def _observed(
     chirps: xr.Dataset,
     season: config.Season,
     target: str,
     season_year: int,
     area: xr.DataArray,
+    preliminary: xr.Dataset | None = None,
 ) -> tuple[tuple, dict, dict]:
     """Inputs of build_observed_fields for a complete target, and its record."""
     full = season_totals(chirps, season)[target]
@@ -736,10 +752,17 @@ def _observed(
         raise ValueError("missing totals at cells of the forecast area")
     years = ref["year"].values
     months = target_months(season)[target]
-    observed_mm = cells.take(observed_part(chirps, months, season_year)).astype(float)
+    part = observed_part(chirps, months, season_year, preliminary)
+    observed_mm = cells.take(part.total).astype(float)
     bounds = eof.tercile_bounds_mm(ref_mm)
     normal = np.median(ref_mm, axis=0)
-    extra = {"tercile_reference_period": [int(r0), int(r1)]}
+    extra = {
+        "tercile_reference_period": [int(r0), int(r1)],
+        "preliminary_months": list(part.preliminary_months),
+    }
+    extra["inputs"] = _preliminary_inputs(
+        preliminary, season_year, part.preliminary_months
+    )
     archive = {"reference_years": [int(y) for y in years]}
     return (observed_mm, normal, bounds, cells), extra, archive
 
@@ -768,6 +791,8 @@ def summary_lines(meta: dict) -> list[str]:
             head += f", months {meta['observed_months']} observed"
     else:
         head += f": terciles {meta['tercile_reference_period']}"
+    if meta.get("preliminary_months"):
+        head += f", months {meta['preliminary_months']} preliminary"
     return [
         head,
         f"cells: {meta['cells']}",

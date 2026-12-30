@@ -60,6 +60,7 @@ export type ForecastMeta = {
   kind?: Kind;
   observed_months?: number[]; // months of the target already observed at the issue
   forecast_months?: number[];
+  preliminary_months?: number[]; // observed months read from preliminary CHIRPS
   season_targets?: Record<string, number[]>;
   season_start_months?: number[];
   data_sources?: string[];

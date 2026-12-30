@@ -90,6 +90,53 @@ def test_held_out_rainfall_never_reaches_the_fit():
     assert not np.allclose(moved["centre"], base["centre"])
 
 
+def _known(mm, seed=7):
+    """An observed part, months already past, of about a third of the rainfall."""
+    rng = np.random.default_rng(seed)
+    return mm * rng.uniform(0.2, 0.5, mm.shape)
+
+
+def test_an_observed_part_is_added_to_the_forecast_of_the_months_remaining():
+    years, cells, sst_cells, mm, sst, _ = synthetic(n_years=16)
+    known = _known(mm)
+    held = years[-1]
+    plain = cca.forecast_held_out(years, mm, sst, cells, sst_cells, held, FAST)
+    r = cca.forecast_held_out(years, mm, sst, cells, sst_cells, held, FAST, known)
+    # the fit is that of the months remaining, unchanged by the observed part
+    np.testing.assert_array_equal(r.centre, plain.centre)
+    np.testing.assert_array_equal(r.width, plain.width)
+    assert r.choice == plain.choice
+    # the target is observed + remaining, judged against its own terciles
+    np.testing.assert_allclose(r.bounds_mm, eof.tercile_bounds_mm(known[:-1] + mm[:-1]))
+    np.testing.assert_allclose(
+        r.median_mm, known[-1] + np.clip(plain.centre, 0, None) ** 2
+    )
+    np.testing.assert_allclose(
+        r.probabilities,
+        eof.combined_probabilities(r.centre, r.width, known[-1], r.bounds_mm),
+    )
+    np.testing.assert_allclose(r.probabilities.sum(axis=0), 1.0)
+    h = cca.hindcast_year(held, years, mm, sst, cells, sst_cells, FAST, known)
+    np.testing.assert_allclose(h["centre"], np.sqrt(r.median_mm))
+
+
+def test_the_months_remaining_of_the_held_out_year_never_reach_the_fit():
+    years, cells, sst_cells, mm, sst, _ = synthetic()
+    known = _known(mm)
+    held = years[4]
+    base = cca.hindcast_year(held, years, mm, sst, cells, sst_cells, FAST, known)
+    changed = mm.copy()
+    changed[4] = changed[4] * 5.0 + 100.0
+    other = cca.hindcast_year(held, years, changed, sst, cells, sst_cells, FAST, known)
+    for k in ("centre", "width", "bounds_mm", "probabilities"):
+        np.testing.assert_array_equal(base[k], other[k])
+    # its observed part is known at the issue and does change the forecast
+    known2 = known.copy()
+    known2[4] += 50.0
+    moved = cca.hindcast_year(held, years, mm, sst, cells, sst_cells, FAST, known2)
+    assert not np.allclose(moved["probabilities"], base["probabilities"])
+
+
 def test_sst_field_on_the_sample():
     sst = xr.open_zarr(ERSST_SAMPLE_PATH, consolidated=False)["sst"]
     box = {"south": -30, "north": 30, "west": 30, "east": -80}

@@ -5,7 +5,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { X } from "lucide-react";
 import { useLocale, useTranslations } from "next-intl";
-import { latitude, longitude, number } from "@/lib/format";
+import { latitude, longitude, monthSpan, number } from "@/lib/format";
 import type { CatalogEntry, PointResponse } from "@/lib/types";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "") ?? "";
@@ -38,14 +38,17 @@ export function PointPanel({
   entry,
   lat,
   lon,
+  preliminary = [],
   onClose,
 }: {
   entry: CatalogEntry;
   lat: number;
   lon: number;
+  preliminary?: number[]; // observed months of this forecast from preliminary rainfall
   onClose: () => void;
 }) {
   const t = useTranslations("point");
+  const common = useTranslations("common");
   const locale = useLocale();
   const query = useQuery({
     queryKey: ["point", entry.path, lat.toFixed(4), lon.toFixed(4)],
@@ -154,6 +157,9 @@ export function PointPanel({
         </button>
       </div>
       <div className="mt-2">{body}</div>
+      {preliminary.length > 0 && query.data && ["observed", "forecast", "no_reliable_forecast"].includes(query.data.status) && (
+        <p className="mt-2 text-muted">{t("preliminary", { months: monthSpan(preliminary, locale, common("to")) })}</p>
+      )}
     </section>
   );
 }

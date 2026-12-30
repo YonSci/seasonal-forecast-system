@@ -150,6 +150,7 @@ export function MapView({
             entry={current.entry}
             lat={picked.lat}
             lon={picked.lon}
+            preliminary={meta.preliminary_months}
             onClose={() => setPicked(null)}
           />
         )}

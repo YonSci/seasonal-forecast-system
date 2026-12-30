@@ -52,7 +52,8 @@
     "lessThanOne": "under 1%",
     "observedTitle": "{title}: rainfall that fell",
     "explainObserved": "Share of the country where the rainfall that fell was drier, near normal or wetter than usual.",
-    "includesObserved": "Includes the rainfall already measured in {months}."
+    "includesObserved": "Includes the rainfall already measured in {months}.",
+    "preliminary": "The rainfall of {months} is a first estimate and may change."
   },
   "reliable": {
     "heading": "How reliable it is",
@@ -153,6 +154,7 @@
     "skill": "Skill score (RPSS)",
     "observedCategory": "Measured: {category}",
     "observedRain": "Rainfall that fell",
-    "observedPart": "Already measured"
+    "observedPart": "Already measured",
+    "preliminary": "The rainfall of {months} is a first estimate and may change."
   }
 }

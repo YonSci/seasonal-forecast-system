@@ -1,7 +1,11 @@
 """Downloads of the approved list (docs/download_list.md) into <SEASONAL_DATA_DIR>/raw/.
 
 Run as ``python -m seasonal.data.download <dataset> --first YYYY-MM --last YYYY-MM``
-with dataset ``chirps``, ``ersst``, ``era5`` or ``boundaries``.
+with dataset ``chirps``, ``chirps_prelim``, ``ersst``, ``era5`` or ``boundaries``.
+
+``chirps_prelim`` is the CHIRPS v3.0 global preliminary monthly GeoTIFF, used
+only for observed months of an issue whose final file is not out yet
+(methodology, Preliminary CHIRPS, decisions of 2026-12-30).
 
 - Each file is written under a temporary name and renamed only when complete;
   its size is checked against the server's Content-Length.
@@ -29,6 +33,7 @@ from seasonal import config
 
 USER_AGENT = "seasonal-forecast-client"
 CHIRPS_URL = "https://data.chc.ucsb.edu/products/CHIRPS/v3.0/monthly/africa/tifs/chirps-v3.0.{y}.{m}.tif"
+CHIRPS_PRELIM_URL = "https://data.chc.ucsb.edu/products/CHIRPS/v3.0/prelim/monthly/global/tifs/chirps-v3.0.{y}.{m}.tif"
 ERSST_URL = "https://www.ncei.noaa.gov/pub/data/cmb/ersst/v5/netcdf/ersst.v5.{y}{m}.nc"
 GEOBOUNDARIES_API = "https://www.geoboundaries.org/api/current/gbOpen/{iso3}/{adm}/"
 ERA5_DATASETS = {
@@ -190,6 +195,21 @@ def download_chirps(
     return _run(jobs, Receipts(folder), workers)
 
 
+def chirps_prelim_dir(data_dir: Path | None = None) -> Path:
+    return raw_dir(data_dir) / "chirps_v3" / "prelim_global_monthly"
+
+
+def download_chirps_prelim(
+    first: str, last: str, data_dir: Path | None = None, workers: int = 2
+) -> dict[str, int]:
+    folder = chirps_prelim_dir(data_dir)
+    jobs = [
+        (CHIRPS_PRELIM_URL.format(y=y, m=m), folder / f"chirps-v3.0.{y}.{m}.tif")
+        for y, m in month_range(first, last)
+    ]
+    return _run(jobs, Receipts(folder), workers)
+
+
 def download_ersst(
     first: str, last: str, data_dir: Path | None = None, workers: int = 4
 ) -> dict[str, int]:
@@ -339,7 +359,9 @@ def download_era5(
 
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("dataset", choices=["chirps", "ersst", "era5", "boundaries"])
+    parser.add_argument(
+        "dataset", choices=["chirps", "chirps_prelim", "ersst", "era5", "boundaries"]
+    )
     parser.add_argument("--first", help="first month, YYYY-MM")
     parser.add_argument("--last", help="last month, YYYY-MM")
     parser.add_argument("--iso3", help="country code for boundaries, e.g. ETH")
@@ -364,6 +386,8 @@ def main(argv: list[str] | None = None) -> None:
             parser.error(f"{args.dataset} needs --first and --last")
         if args.dataset == "chirps":
             counts = download_chirps(args.first, args.last, workers=args.workers)
+        elif args.dataset == "chirps_prelim":
+            counts = download_chirps_prelim(args.first, args.last, workers=args.workers)
         elif args.dataset == "ersst":
             counts = download_ersst(args.first, args.last, workers=args.workers)
         else:

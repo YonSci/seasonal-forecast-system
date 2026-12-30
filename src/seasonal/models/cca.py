@@ -151,6 +151,7 @@ class CcaHeldOut:
     median_mm: np.ndarray
     bounds_mm: np.ndarray
     probabilities: np.ndarray
+    known_mm: np.ndarray | None = None  # the held-out year's observed part, if any
 
 
 def forecast_held_out(
@@ -161,9 +162,19 @@ def forecast_held_out(
     sst_cells: eof.Cells,
     held_out: int,
     settings: CcaSettings,
+    known_mm: np.ndarray | None = None,
 ) -> CcaHeldOut:
-    """Forecast one held-out year; its rainfall row is never read."""
+    """Forecast one held-out year; its rainfall row is never read.
+
+    known_mm, when given, is (year, cell): the observed total of the months of
+    the target already past at the issue, as for the EOF baseline (decisions
+    of 2026-12-30). The model is fitted on totals_mm, the months remaining;
+    the target is known_mm plus totals_mm, with its tercile boundaries from
+    the training years, and the held-out year's row of known_mm is read,
+    because those months are observed when the forecast is issued.
+    """
     years = np.asarray(years)
+    eof._check_known(known_mm, totals_mm)
     train = training_mask(years, held_out)
     t_years, t_mm, t_sst = years[train], totals_mm[train], sst[train]
     if (t_mm < 0).any() or not np.isfinite(t_mm).all():
@@ -187,7 +198,10 @@ def forecast_held_out(
     nx, ny, nc = combos[best]
     width = np.sqrt(((t_sqrt - inner[:, best]) ** 2).mean(axis=0))
     centre = predict_sqrt(outer, sst[~train], years[~train], nx, ny, nc)[0]
-    bounds = eof.tercile_bounds_mm(t_mm)
+    t_target = t_mm if known_mm is None else known_mm[train] + t_mm
+    known_new = None if known_mm is None else known_mm[~train][0]
+    bounds = eof.tercile_bounds_mm(t_target)
+    median, probabilities = eof._target_outputs(centre, width, bounds, known_new)
     return CcaHeldOut(
         year=int(held_out),
         fit=outer,
@@ -196,9 +210,10 @@ def forecast_held_out(
         canonical_correlations=canonical(outer, nx, ny)[1][:nc],
         width=width,
         centre=centre,
-        median_mm=np.clip(centre, 0.0, None) ** 2,
+        median_mm=median,
         bounds_mm=bounds,
-        probabilities=eof.tercile_probabilities(centre, width, np.sqrt(bounds)),
+        probabilities=probabilities,
+        known_mm=known_new,
     )
 
 
@@ -210,10 +225,15 @@ def hindcast_year(
     cells: eof.Cells,
     sst_cells: eof.Cells,
     settings: CcaSettings,
+    known_mm: np.ndarray | None = None,
 ) -> dict:
-    r = forecast_held_out(years, totals_mm, sst, cells, sst_cells, held_out, settings)
+    """One hindcast year; with an observed part, the centre is that of the
+    whole target, the square root of its median, as for the EOF baseline."""
+    r = forecast_held_out(
+        years, totals_mm, sst, cells, sst_cells, held_out, settings, known_mm
+    )
     return {
-        "centre": r.centre,
+        "centre": r.centre if r.known_mm is None else np.sqrt(r.median_mm),
         "width": r.width,
         "bounds_mm": r.bounds_mm,
         "probabilities": r.probabilities,

@@ -200,6 +200,12 @@ Issues with an observed part (decisions of 2026-12-30):
 - **A complete sub-season is published as observed.** It is shown as a map of the observed rainfall as a percent of normal, in the colours of the outlook map, with the observed category (below, near or above normal) of each cell. It has no chances or skill layers, because nothing is forecast.
 - **The site shows the latest issue.** Every issue of a season year is published; the site shows only the latest one, as each issue replaces the one before, with a menu for the whole season and the two sub-seasons.
 
+Preliminary CHIRPS (decisions of 2026-12-30):
+
+- **Source.** The preliminary product is the CHIRPS v3.0 global preliminary monthly GeoTIFF (`products/CHIRPS/v3.0/prelim/monthly/global/tifs/chirps-v3.0.YYYY.MM.tif` at data.chc.ucsb.edu, out on the 2nd of the following month; there is no Africa preliminary monthly file). It is cut to the domain and block-averaged to the analysis grid exactly as the final file, and kept in its own store, never mixed into the final store.
+- **Where it is used.** Only for the observed months of the season year being issued, and only for a month whose final file is not yet ingested. The training years and the hindcasts use final CHIRPS only. When the final month arrives it replaces the preliminary one at the next run; an issued forecast is never recomputed.
+- **Label.** A forecast or observed map that uses preliminary rainfall lists those months in its metadata (`preliminary_months`), and the site says that the rainfall of those months is preliminary and may change.
+
 ## Decision-support features
 
 Three features go beyond the standard tercile maps: a threshold chosen by the reader, analogue years, and a public scorecard. All three are built from what the pipeline already produces.

@@ -1,12 +1,22 @@
 # Phase 6: the two sub-seasons and the five monthly issues
 
-Status: **built, for review; not committed.** All three targets and all five start months run from configuration with one command, and the 2026 demonstration of every issue is published and shown on the site (latest issue). The EOF baseline was run for every target and start month that has a forecast part: 12 leave-one-year-out hindcasts.
+Status: **built, for review.**
+- **Part A** (the sub-seasons, the five issues, the site) was committed as `6f70889` on 2026-12-30; CI passed on Linux (run 52713761844, 56 s). Every hindcast was rescored from its cache at that commit, and all five issues were republished.
+- **Part B** (preliminary CHIRPS and the CCA benchmark for every issue) is built and tested, **not committed**; see "Part B" in each section.
+
+All three targets and all five start months run from configuration with one command, and the 2026 demonstration of every issue is published and shown on the site (latest issue). The EOF baseline and the CCA benchmark were run for every target and start month that has a forecast part: 12 leave-one-year-out hindcasts each.
 
 Decisions of 2026-12-30 used here, recorded in `docs/methodology.md` under "Monthly forecast updates":
 - **The months remaining are their own model:** when some months of a target are observed at the issue, the EOF baseline is fitted on the total of the months remaining, with its own leave-one-year-out hindcast. The observed total is added to its forecast, and the sum is judged against the whole target's terciles.
 - **The sub-seasons follow the same rule,** each against its own terciles and with its own dry mask.
 - **A complete sub-season is published as observed:** a percent-of-normal map in the outlook colours and the observed category; no chances or skill layers.
 - **The site shows the latest issue:** all issues are published, only the latest is shown, with a menu for the three targets.
+
+Decisions of 2026-12-30 for part B, recorded in `docs/methodology.md` under "Preliminary CHIRPS":
+- **Source:** the CHIRPS v3.0 global preliminary monthly GeoTIFF (there is no Africa preliminary monthly file), cut and averaged as the final, in its own store.
+- **Downloads approved:** preliminary 2026-02, 2026-03, 2026-04 and 2026-11 from data.chc.ucsb.edu, for the comparison with final.
+- **Label:** `preliminary_months` in the metadata, and a line on the site.
+- **Deployment:** phase 7 first; deployment stays in phase 8.
 
 Issue plan for Belg, from `config/seasons.yaml` (`run_monthly.plan`):
 
@@ -38,6 +48,23 @@ Issue plan for Belg, from `config/seasons.yaml` (`run_monthly.plan`):
 | `notebooks/phase6_issue_maps.py` (new) | Review figures: the RPSS map of every target and start month, and the published outlook of every target and issue. |
 | `README.md` | "The site, locally" describes `run_monthly`. |
 | `docs/methodology.md` | The four decisions of 2026-12-30. |
+
+### Part B
+
+| File | What it does |
+| --- | --- |
+| `src/seasonal/data/download.py` | `chirps_prelim`: the global preliminary monthly GeoTIFF into `data/raw/chirps_v3/prelim_global_monthly/`, with receipts, size check and atomic rename like the other downloads. |
+| `src/seasonal/data/chirps.py` | `--preliminary`: `ingest_preliminary` rewrites `zarr/chirps_v3_prelim_monthly_<domain>.zarr` from every downloaded preliminary file, cut and averaged exactly as the final (gaps allowed). `open_preliminary` returns it, or None. The final store is never touched. |
+| `src/seasonal/models/run_heldout.py` | `observed_part` takes each month from final CHIRPS when ingested, otherwise from the preliminary store, and returns `ObservedPart(total, preliminary_months)`. With every month final it computes the total exactly as before. A month in neither store fails, naming the two commands. `issue_totals`, which gives the training years, reads final CHIRPS only. |
+| `src/seasonal/outputs/publish.py` | Passes the preliminary store. Records `preliminary_months` in the metadata and the archive, and the preliminary files used (name, bytes, SHA-256) under `inputs`. The run summary names them. |
+| `src/seasonal/models/cca.py` | `forecast_held_out` and `hindcast_year` take `known_mm`, the same rule as the EOF baseline: fitted on the months remaining, the observed part added, judged against the target's terciles, the centre for the deterministic scores being √(target median). |
+| `src/seasonal/validation/run_skill.py` | The CCA refusal for issues with an observed part is removed. The observed part goes in the CCA cache fingerprint only when there is one. |
+| `frontend/src/lib/types.ts`, `OutlookCard.tsx`, `map/PointPanel.tsx`, `map/MapView.tsx`, `messages/en.json` | "The rainfall of {months} is a first estimate and may change." on the card and in the point panel, when the forecast used preliminary months (2 strings). |
+| `frontend/e2e/screenshots.spec.ts` | A test that checks the line wherever the latest issue used preliminary rainfall; it skips otherwise. |
+| `tests/test_preliminary.py` (new, 7 tests) | All final gives the total as before; preliminary fills only the months without a final file, and final wins; a month in neither store names the commands; the training years read final only; the preliminary store is cut from a wider (global) file and rewritten whole; the record names the files used. |
+| `tests/test_cca.py` (2 new) | The observed part is added to the CCA forecast of the months remaining; **leakage:** changing the held-out year's months remaining changes nothing, while its observed part does. |
+| `notebooks/phase6_preliminary_check.py` (new) | Preliminary against final, month by month, and the effect on the published April and May issues. |
+| `README.md`, `docs/methodology.md` | The preliminary commands; the decisions of 2026-12-30 under "Preliminary CHIRPS". |
 
 ## 2. Test results
 
@@ -71,7 +98,29 @@ Frontend (`frontend/`):
   8 passed (9.2s)
 ```
 
-CI has not run: nothing is committed yet.
+CI on `6f70889` (part A): run 52713761844, success, 56 s.
+
+Part B:
+
+```
+> ruff check .
+All checks passed!
+> ruff format --check .
+66 files already formatted
+> pytest -q -p no:cacheprovider
+........................................................................ [ 95%]
+.......                                                                  [100%]
+151 passed in 115.04s (0:01:55)
+> npx tsc --noEmit; npm run lint          (no output: no errors)
+> PW_CHANNEL=msedge npx playwright test -g "preliminary"   (site built from the end-to-end check below)
+  ok 1 [desktop] › a forecast with preliminary rainfall says so (37.8s)
+  ok 2 [phone] › a forecast with preliminary rainfall says so (43.6s)
+  2 passed (1.5m)
+```
+
+That is 142 before part B, plus 7 in `test_preliminary.py` and 2 in `test_cca.py`. Part B has not been through CI.
+
+Downloads (approved): the first try for 2026-02 stopped at 10,649,357 of 22,348,290 bytes. The size check refused it and kept no file; the retry succeeded. Four files, 22.3 to 23.0 MB, are in `data/raw/chirps_v3/prelim_global_monthly/` with `receipts.json`.
 
 **Problems met:**
 - The first screenshot run failed 4 home-page tests. The home page now has one card per target, so "Wetter than usual" appears several times; the check now takes the first match and also looks for the observed card.
@@ -155,13 +204,80 @@ Figures in `docs/progress/figures/phase-6/`:
 - **Map page, whole season:** `site_map_{desktop,phone}_{outlook,prob_above,skill,point}.png`, with `_point_panel.png` showing the side panel.
 - **Map page, February to March as observed:** `site_map_{desktop,phone}_observed_FM.png` and `_observed_FM_panel.png`. It has one layer, "Rainfall that fell", its own legend with no grey class, and "Measured: Wetter than usual, 185% of normal (198 mm)".
 
+### Part A after the commit
+
+- **Rescore:** all 13 EOF hindcasts were rescored from their cache at `6f70889`, 3 to 5 s each. The scores are identical to the table above, and every `skill.json` records `code_commit 6f70889…`. Log: `data/outputs/logs/phase6_rescore.log`.
+- **Republish:** the five issues were published again in 821 s. The cell counts and shares are identical to the table above, line for line, and every `metadata.json` records `6f70889`.
+
+### Part B: preliminary CHIRPS against final
+
+`notebooks/phase6_preliminary_check.py`, over the 1,475 cells of the country:
+
+| Month | Final mean | Preliminary mean | Mean difference | Mean absolute difference | Correlation | Cells off by more than 20 % |
+| --- | --- | --- | --- | --- | --- | --- |
+| 2026-02 | 14.8 mm | 13.4 mm | −1.4 mm | 4.4 mm | 0.963 | 48 % |
+| 2026-03 | 108.9 mm | 118.1 mm | +9.2 mm | 20.9 mm | 0.969 | 44 % |
+| 2026-04 | 90.1 mm | 90.3 mm | +0.3 mm | 15.7 mm | 0.913 | 37 % |
+| 2026-11 | 38.4 mm | 32.8 mm | −5.5 mm | 8.4 mm | 0.969 | 51 % |
+
+The share off by more than 20 % is of the final value, with a floor of 1 mm, so the dry February inflates it. The differences are large and regional, as expected where the final adds stations; see `docs/progress/figures/phase-6/preliminary_vs_final.png`.
+
+How the published issues would have changed had their observed months been preliminary:
+
+| Target and issue | Preliminary months | Cells keeping their category | Mean change of a probability | Largest change |
+| --- | --- | --- | --- | --- |
+| Feb to Mar, April issue (observed) | Feb, Mar | 92.5 % | – | – |
+| Whole season, April issue | Feb, Mar | 96.8 % | 0.038 | 0.357 |
+| Apr to May, May issue | Apr | 79.3 % | 0.075 | 0.568 |
+| Whole season, May issue | Feb to Apr | 85.2 % | 0.080 | 0.661 |
+
+**End to end.** I published the May 2026 issue into a scratch folder through the real `publish`, with a final store cut off after February 2026 to stand in for a month whose final file is not out:
+- **Training unchanged:** the training years are still 1981 to 2025, with the same components (4 each).
+- **Recorded:** each metadata names the preliminary months and files:
+  - whole season: `[3, 4]`, `chirps-v3.0.2026.03.tif` and `.04.tif`;
+  - February to March (observed): `[3]`;
+  - April to May: `[4]`.
+- **Shares:** close to the all-final run. Above normal for the whole season is 0.646 against 0.641; below normal for April to May is 0.433 against 0.418.
+- **At Addis Ababa:** the preliminary March and April give 339 mm already measured, against 269 mm from final. That moves the chance of a wetter season from 0.56 to 0.94.
+
+Screenshots of that scratch site: `site_home_{desktop,phone}_preliminary.png` and `site_map_{desktop,phone}_preliminary{,_panel}.png`.
+
+### Part B: CCA benchmark for every issue
+
+- **Runs:** 13, all exit 0, 97 to 752 s each. The whole season from January was rescored from the phase 4 cache in 4 s, as its fingerprint is unchanged. Log: `data/outputs/logs/phase6_cca.log`.
+- **Code recorded:** the runs used the part B working tree, recorded as `6f70889` plus a dirty marker. The log holds the SHA-256 of the four model and validation files.
+
+Country area averages, 1981 to 2026, EOF baseline against CCA:
+
+| Target | Start | Observed | RPSS EOF | RPSS CCA | ACC EOF | ACC CCA | RMSESS EOF | RMSESS CCA | CCA RPSS 1993–2016 | CCA RPSS S/SE | CCA RPSS NE |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| season | 1 | – | 0.021 | 0.012 | −0.017 | 0.036 | 0.008 | −0.004 | 0.046 | 0.028 | −0.041 |
+| season | 2 | – | 0.008 | 0.027 | −0.047 | 0.074 | −0.004 | 0.022 | 0.058 | 0.028 | 0.013 |
+| season | 3 | Feb | 0.009 | 0.062 | −0.031 | 0.205 | 0.007 | 0.088 | 0.092 | 0.040 | 0.081 |
+| season | 4 | Feb–Mar | 0.190 | 0.227 | 0.460 | 0.523 | 0.312 | 0.363 | 0.218 | 0.231 | 0.261 |
+| season | 5 | Feb–Apr | 0.493 | 0.485 | 0.782 | 0.776 | 0.650 | 0.649 | 0.467 | 0.516 | 0.511 |
+| FM | 1 | – | 0.000 | −0.013 | 0.006 | −0.045 | −0.006 | −0.015 | −0.027 | −0.033 | −0.012 |
+| FM | 2 | – | 0.009 | −0.000 | 0.050 | 0.054 | 0.019 | 0.007 | −0.030 | −0.017 | −0.006 |
+| FM | 3 | Feb | 0.098 | 0.083 | 0.310 | 0.303 | 0.177 | 0.141 | 0.059 | 0.030 | 0.120 |
+| AM | 1 | – | −0.029 | −0.000 | −0.136 | 0.039 | −0.058 | −0.011 | 0.027 | 0.029 | −0.056 |
+| AM | 2 | – | −0.035 | −0.009 | −0.331 | −0.028 | −0.070 | −0.024 | 0.013 | −0.004 | −0.005 |
+| AM | 3 | – | −0.011 | 0.010 | −0.101 | 0.073 | −0.032 | 0.014 | 0.045 | 0.003 | 0.037 |
+| AM | 4 | – | −0.042 | −0.003 | −0.162 | 0.014 | −0.081 | −0.012 | 0.017 | 0.005 | 0.019 |
+| AM | 5 | Apr | 0.343 | 0.339 | 0.665 | 0.665 | 0.463 | 0.468 | 0.326 | 0.392 | 0.333 |
+
+What this shows:
+- **CCA scores above the EOF baseline in 7 of 13 cases on RPSS,** most clearly for the whole season issued in February to April, and for April to May before May. There the EOF baseline is negative and CCA is near zero, so CCA mostly loses less skill.
+- **February to March:** the EOF baseline is slightly ahead.
+- **Late issues:** with most of the target observed (whole season and April to May from May) the two are equal within 0.01.
+- **Neither has useful skill before any month is observed:** country RPSS is 0.03 or less, except CCA's whole season from February.
+
 ## 4. Deviations from the methodology
 
 Checked section by section.
 
 - **Objective and scope; Scope beyond Belg and Ethiopia:** none. Targets, start months and the issue plan come from `seasons.yaml`. The only fixed "ethiopia" and "belg" are the screenshot test's addresses, as in phase 5.
 - **Domain and season split:** none. The three targets are fitted separately, each with its own dry mask; the whole-season category is never derived from the sub-seasons.
-- **Data:** the preliminary CHIRPS rule ("where final CHIRPS for the latest month is not yet published, the preliminary product is used and replaced at the next run") is **not built**. The demonstration uses final CHIRPS v3 for February to April 2026, which is on disk. `observed_part` fails with a message if a month is missing; it does not fall back to preliminary data.
+- **Data:** the preliminary CHIRPS rule is built in part B, as decided. One limit: nothing downloads the preliminary month automatically yet. The monthly run fails with the two commands to run, and the scheduled download belongs to phase 8. "Replaced at the next run" happens without further work: once the final month is ingested, it wins. The 2026 demonstration itself uses final CHIRPS for every month.
 - **Predictors:** none. Each issue uses the predictors of the month before the start month.
 - **Modelling approach, Stage 1:** none. Each start month is its own model with its own hindcast.
 - **Monthly forecast updates:**
@@ -176,7 +292,7 @@ Checked section by section.
 - **Bias correction and calibration (C3S):** not in this phase.
 - **Frontend, Landing page:** content comes from the metadata. Two sentences are now inaccurate at later issues (Open question 3). English only, as in phase 5.
 - **System architecture:** none. The API still only reads stored files; `test_api_imports_no_pipeline_or_numerical_package` passes.
-- **Build order and safeguards, Benchmarks:** the CCA benchmark is not run for the sub-seasons or for issues with an observed part; it refuses the latter. The methodology's benchmarks are climatology and the EOF baseline, so this is not a deviation from it, but phase 4 compared against CCA.
+- **Build order and safeguards, Benchmarks:** in part B the CCA benchmark is run for every target and issue, with the same observed-part rule. That rule was decided for the EOF baseline; I applied it to CCA unchanged, and it needs your confirmation (Open question 6).
 - **Archive rule:** unchanged. These are demonstrations, labelled as such and not archived as issued forecasts.
 
 ## 5. Open questions
@@ -196,16 +312,19 @@ Checked section by section.
 
    Should these sentences change with the issue, for example "Includes the rainfall already measured…"?
 4. **Stale hindcasts.** `run_monthly` runs a hindcast only when its files are missing. A hindcast fitted on older code or configuration would be reused. Proposal: always call `run_skill`; when its cache fingerprint matches, it rescores in seconds, and when it doesn't, it refits.
-5. **Recording the commit of the five snapshot hindcasts.** After the commit, `run_skill` rescores them from the cache so their `skill.json` records it. Then the publish runs again, so every `metadata.json` names the committed code. This needs the commit first.
-6. **Still open from earlier phases:**
+5. **Recording the commit:** done for part A (`6f70889`). For part B, the 12 CCA hindcasts are rescored from the cache after its commit, which takes seconds.
+6. **The CCA observed-part rule:** the same as the EOF baseline's, applied to CCA unchanged. Confirm or change.
+7. **CCA ahead of the EOF baseline** in 7 of 13 cases on RPSS, notably April to May, where the EOF baseline is negative. Nothing changes now, since the published model stays the EOF baseline. It matters for phase 7, whose hybrid is built on the EOF baseline as "the" statistical model. Should phase 7 also try CCA as the statistical part?
+8. **The preliminary label's wording:** "The rainfall of {months} is a first estimate and may change." I chose "first estimate" over "preliminary" as plainer language. Change it if you prefer.
+9. **Still open from earlier phases:**
    - phase 5: the home wording in `en.json`, a keyboard way to choose a place on the map, the screenshot test in CI;
    - phase 4: Guji and the Oromia special zones, 64 against 74 ADM2 zones, approval of the ADM2 download.
 
 ## 6. Not done
 
-- **The preliminary CHIRPS** use and replacement (section 4, Data).
-- **The CCA benchmark** for the sub-seasons and for the issues with an observed part.
+- **The automatic download of preliminary CHIRPS** in the monthly run: phase 8, with the schedule.
+- **CCA skill maps and reliability figures** for the new hindcasts; the numbers are in each `skill.json`.
 - **Reliability diagram figures** for the 12 hindcasts; the numbers are in each `skill.json`.
-- **The commit, CI on Linux, and the rescore and republish that would record the commit** (Open question 5).
+- **Part B:** the commit, CI on Linux, and the rescore of the CCA hindcasts at that commit.
 - **Scheduling, R2 and deployment:** phase 8. Nothing is deployed.
-- **Languages:** the 10 new strings exist in English only.
+- **Languages:** the 12 new strings (10 in part A, 2 in part B) exist in English only.

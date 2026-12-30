@@ -44,6 +44,7 @@ export async function OutlookCard({
   const named = meta.target === WHOLE_SEASON ? t("wholeSeason", { months }) : t("subSeason", { months });
   const title = observed ? t("observedTitle", { title: named }) : named;
   const past = meta.observed_months ?? [];
+  const preliminary = meta.preliminary_months ?? [];
   const percent = (v: number) => sharePercent(v, lang) ?? t("lessThanOne");
 
   return (
@@ -53,6 +54,11 @@ export async function OutlookCard({
       {!observed && past.length > 0 && (
         <p className="mt-1 text-sm text-muted">
           {t("includesObserved", { months: monthSpan(past, lang, common("to")) })}
+        </p>
+      )}
+      {preliminary.length > 0 && (
+        <p className="mt-1 text-sm text-muted">
+          {t("preliminary", { months: monthSpan(preliminary, lang, common("to")) })}
         </p>
       )}
       <div className="mt-4 flex h-3 w-full gap-0.5 overflow-hidden rounded-full" aria-hidden>

@@ -87,16 +87,51 @@ def issue_totals(
     return IssueTotals(full, rest, known, observed, remaining)
 
 
+@dataclass(frozen=True)
+class ObservedPart:
+    total: xr.DataArray  # (lat, lon), mm
+    preliminary_months: tuple[int, ...]  # the months taken from preliminary CHIRPS
+
+
 def observed_part(
-    chirps: xr.Dataset, months: tuple[int, ...], season_year: int
-) -> xr.DataArray:
-    """The observed total of the given months of season_year, as (lat, lon)."""
-    part = total(chirps["precip"], months)
-    if season_year not in part["year"].values:
+    chirps: xr.Dataset,
+    months: tuple[int, ...],
+    season_year: int,
+    preliminary: xr.Dataset | None = None,
+) -> ObservedPart:
+    """The observed total of the given months of season_year, as (lat, lon).
+
+    Each month comes from final CHIRPS when it is ingested, otherwise from the
+    preliminary store (methodology, Preliminary CHIRPS, decisions of
+    2026-12-30). With every month final, the total is computed as before.
+    """
+    final = set(chirps["time"].values.astype("datetime64[M]"))
+    prelim = (
+        set()
+        if preliminary is None
+        else set(preliminary["time"].values.astype("datetime64[M]"))
+    )
+    wanted = {m: np.datetime64(f"{season_year:04d}-{m:02d}", "M") for m in months}
+    from_prelim = tuple(m for m, t in wanted.items() if t not in final and t in prelim)
+    missing = [m for m, t in wanted.items() if t not in final and t not in prelim]
+    if missing:
         raise ValueError(
-            f"CHIRPS does not hold all of months {list(months)} of {season_year}"
+            f"CHIRPS has neither a final nor a preliminary file for months {missing} "
+            f"of {season_year}. Download the preliminary months with: python -m "
+            "seasonal.data.download chirps_prelim --first YYYY-MM --last YYYY-MM, "
+            "then: python -m seasonal.data.chirps --domain <key> --preliminary"
         )
-    return part.sel(year=season_year).astype("float32")
+    if not from_prelim:
+        part = total(chirps["precip"], months)
+        return ObservedPart(part.sel(year=season_year).astype("float32"), ())
+    fields = [
+        (preliminary if m in from_prelim else chirps)["precip"]
+        .sel(time=t.astype("datetime64[ns]"))
+        .drop_vars("time")
+        for m, t in wanted.items()
+    ]
+    summed = xr.concat(fields, dim="month").sum("month", min_count=len(fields))
+    return ObservedPart(summed.astype("float32"), from_prelim)
 
 
 def area_cells(area: xr.DataArray) -> eof.Cells:

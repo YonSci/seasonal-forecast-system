@@ -26,6 +26,13 @@ uv run python -m seasonal.pipeline.run_monthly --domain ethiopia --season belg -
 
 A missing hindcast is run first, which takes a while; `--year 2026 --start-month 3` runs one issue, and with no year and month the current month's issue is run. One target alone: `python -m seasonal.outputs.publish --domain ethiopia --season belg --target season --year 2026 --start-month 3 --status demonstration`.
 
+When the final CHIRPS of an observed month is not out yet (it comes about mid-month, the preliminary file on the 2nd), fetch the preliminary month and build its store first; a final month, once ingested, always wins:
+
+```
+uv run python -m seasonal.data.download chirps_prelim --first 2027-02 --last 2027-02
+uv run python -m seasonal.data.chirps --domain ethiopia --preliminary
+```
+
 Then, in three terminals (Node 22; `npm ci` once in `frontend/`):
 
 ```

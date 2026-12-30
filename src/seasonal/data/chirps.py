@@ -16,6 +16,16 @@ found in both places stops the ingest. It cuts each file to the domain, averages
   size and SHA-256 of every source file are stored, and a run stops if an
   ingested file has changed since; rebuild with ``--rebuild``.
 - The source folders are read-only: their files are checked before and after.
+
+With ``--preliminary`` it builds instead the preliminary store,
+``<SEASONAL_DATA_DIR>/zarr/chirps_v3_prelim_monthly_<domain>.zarr``, from the
+CHIRPS v3.0 global preliminary monthly GeoTIFFs downloaded into
+``<SEASONAL_DATA_DIR>/raw/chirps_v3/prelim_global_monthly/``
+(``python -m seasonal.data.download chirps_prelim``), cut and averaged in the
+same way. That store is rewritten whole each time, holds only the months
+downloaded, may have gaps, and is never mixed into the final store. It serves
+only the observed months of an issue whose final file is not out yet
+(methodology, Preliminary CHIRPS, decisions of 2026-12-30).
 """
 
 from __future__ import annotations
@@ -61,6 +71,56 @@ def store_path(domain: config.Domain, data_dir: Path | None = None) -> Path:
         / "zarr"
         / f"chirps_v3_monthly_{domain.key}.zarr"
     )
+
+
+def prelim_folder(data_dir: Path | None = None) -> Path:
+    return (
+        (data_dir or config.data_dir()) / "raw" / "chirps_v3" / "prelim_global_monthly"
+    )
+
+
+def prelim_store_path(domain: config.Domain, data_dir: Path | None = None) -> Path:
+    return (
+        (data_dir or config.data_dir())
+        / "zarr"
+        / f"chirps_v3_prelim_monthly_{domain.key}.zarr"
+    )
+
+
+def open_preliminary(
+    domain: config.Domain, data_dir: Path | None = None
+) -> xr.Dataset | None:
+    """The preliminary CHIRPS store of a domain, or None when there is none."""
+    path = prelim_store_path(domain, data_dir)
+    if not path.exists():
+        return None
+    return xr.open_zarr(path, chunks={}, consolidated=False)
+
+
+def ingest_preliminary(folder: Path, domain: config.Domain, store: Path) -> int:
+    """Rewrite the preliminary store from every file in folder; returns its months."""
+    sources = find_sources([folder])
+    if not sources:
+        raise FileNotFoundError(
+            f"No chirps-v3.0.YYYY.MM.tif files under {folder}. Run: "
+            "python -m seasonal.data.download chirps_prelim --first YYYY-MM --last YYYY-MM"
+        )
+    ds = to_analysis_grid(_lazy_fine(sources, domain), domain)
+    ds = ds.chunk({"time": 1, "lat": -1, "lon": -1})
+    files = [
+        {"name": p.name, "bytes": p.stat().st_size, "sha256": _sha256(p)}
+        for _, p in sources
+    ]
+    ds.attrs = _attrs(domain, files) | {
+        "title": f"CHIRPS v3.0 preliminary monthly precipitation on the "
+        f"{domain.resolution} degree {domain.name} grid",
+        "source": "CHIRPS v3.0 monthly, preliminary, global, 0.05 degree GeoTIFF "
+        "(prelim/monthly/global/tifs/chirps-v3.0.YYYY.MM.tif)",
+    }
+    if store.exists():
+        shutil.rmtree(store)
+    ds.to_zarr(store, mode="w", consolidated=False)
+    return len(sources)
 
 
 def open_chirps(domain: config.Domain, data_dir: Path | None = None) -> xr.Dataset:
@@ -302,9 +362,20 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument(
         "--rebuild", action="store_true", help="rewrite the store from scratch"
     )
+    parser.add_argument(
+        "--preliminary",
+        action="store_true",
+        help="build the preliminary store from the downloaded preliminary files",
+    )
     args = parser.parse_args(argv)
     config.load_env()
     domain = config.domain(args.domain)
+    if args.preliminary:
+        store = prelim_store_path(domain)
+        n = ingest_preliminary(prelim_folder(), domain, store)
+        months = [str(v)[:7] for v in open_preliminary(domain)["time"].values]
+        print(f"{store}: {n} preliminary months: {', '.join(months)}")
+        return
     store = store_path(domain)
     n = ingest(source_folders(), domain, store, rebuild=args.rebuild)
     ds = open_chirps(domain)
