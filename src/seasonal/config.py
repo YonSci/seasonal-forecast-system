@@ -417,6 +417,48 @@ def c3s_settings(config_dir: Path | None = None) -> C3sSettings:
     return s
 
 
+@dataclass(frozen=True)
+class MultiSystemSettings:
+    method: str  # calibration whose skill screens the systems and whose probabilities are averaged
+    keep_rpss_above: float
+
+
+@dataclass(frozen=True)
+class HybridSettings:
+    statistical: tuple[str, ...]
+    equal_within: float
+
+
+def multi_system_settings(config_dir: Path | None = None) -> MultiSystemSettings:
+    """The multi_system section of models.yaml."""
+    m = _read_yaml("models.yaml", config_dir).get("multi_system")
+    try:
+        s = MultiSystemSettings(str(m["method"]), float(m["keep_rpss_above"]))
+    except (KeyError, TypeError, ValueError) as e:
+        raise ConfigError(
+            f"models.yaml multi_system is incomplete or invalid: {e!r}"
+        ) from e
+    if s.method not in ("regression", "elr"):
+        raise ConfigError("models.yaml multi_system.method must be regression or elr.")
+    return s
+
+
+def hybrid_settings(config_dir: Path | None = None) -> HybridSettings:
+    """The hybrid section of models.yaml."""
+    m = _read_yaml("models.yaml", config_dir).get("hybrid")
+    try:
+        s = HybridSettings(
+            tuple(str(v) for v in m["statistical"]), float(m["equal_within"])
+        )
+    except (KeyError, TypeError, ValueError) as e:
+        raise ConfigError(f"models.yaml hybrid is incomplete or invalid: {e!r}") from e
+    if not set(s.statistical) <= {"eof_baseline", "cca"} or s.equal_within < 0:
+        raise ConfigError(
+            "models.yaml hybrid: statistical from eof_baseline, cca; equal_within >= 0."
+        )
+    return s
+
+
 SKILL_SCORES = ("rpss", "rmsess", "acc")
 SKILL_PERIODS = ("all", "hindcast_period")
 

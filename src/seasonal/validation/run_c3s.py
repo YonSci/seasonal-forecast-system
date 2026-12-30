@@ -30,8 +30,10 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import functools
 import json
 import time
+from concurrent.futures import ProcessPoolExecutor
 
 import numpy as np
 import xarray as xr
@@ -80,6 +82,36 @@ def forecast_members(
     )
 
 
+def _one_year(
+    y: int,
+    method: str,
+    years: np.ndarray,
+    members: np.ndarray,
+    mm: np.ndarray,
+    nb: np.ndarray,
+    known: np.ndarray | None,
+) -> dict:
+    if method == "raw":
+        probs = cal.raw_probabilities(years, members, y)
+        centre = cal.ensemble_mean_sqrt(members)[years == y][0]
+        bounds = np.quantile(mm[years != y], [1 / 3, 2 / 3], axis=0)
+        return {
+            "centre": centre,
+            "width": np.full_like(centre, np.nan),
+            "bounds_mm": bounds,
+            "probabilities": probs,
+            "info": {},
+        }
+    c = cal.calibrate_held_out(years, members, mm, y, nb, method, known)
+    return {
+        "centre": c.centre if known is None else np.sqrt(c.median_mm),
+        "width": c.width,
+        "bounds_mm": c.bounds_mm,
+        "probabilities": c.probabilities,
+        "info": {"median_slope": float(np.nanmedian(c.slope))},
+    }
+
+
 def held_out_results(
     method: str,
     years: np.ndarray,
@@ -87,32 +119,29 @@ def held_out_results(
     mm: np.ndarray,
     nb: np.ndarray,
     known: np.ndarray | None,
+    workers: int = 1,
 ) -> dict[int, dict]:
-    out = {}
-    for y in years:
-        if method == "raw":
-            probs = cal.raw_probabilities(years, members, int(y))
-            centre = cal.ensemble_mean_sqrt(members)[years == y][0]
-            train = years != y
-            bounds = np.quantile(mm[train], [1 / 3, 2 / 3], axis=0)
-            out[int(y)] = {
-                "centre": centre,
-                "width": np.full_like(centre, np.nan),
-                "bounds_mm": bounds,
-                "probabilities": probs,
-                "info": {},
-            }
-            continue
-        c = cal.calibrate_held_out(years, members, mm, int(y), nb, method, known)
-        centre = c.centre if known is None else np.sqrt(c.median_mm)
-        out[int(y)] = {
-            "centre": centre,
-            "width": c.width,
-            "bounds_mm": c.bounds_mm,
-            "probabilities": c.probabilities,
-            "info": {"median_slope": float(np.nanmedian(c.slope))},
-        }
-    return out
+    """Each hindcast year forecast from the others; years in parallel processes
+    when workers > 1 (each fold is independent)."""
+    fn = functools.partial(
+        _one_year,
+        method=method,
+        years=years,
+        members=members,
+        mm=mm,
+        nb=nb,
+        known=known,
+    )
+    if workers <= 1 or method != "elr":
+        return {int(y): fn(int(y)) for y in years}
+    with ProcessPoolExecutor(workers) as pool:
+        return dict(
+            zip(
+                (int(y) for y in years),
+                pool.map(fn, (int(y) for y in years)),
+                strict=True,
+            )
+        )
 
 
 def run(
@@ -122,6 +151,7 @@ def run(
     start_month: int,
     key: str,
     methods: tuple[str, ...] = METHODS,
+    workers: int = 1,
 ) -> dict[str, dict]:
     started = time.monotonic()
     settings = config.c3s_settings()
@@ -168,7 +198,7 @@ def run(
     for method in methods:
         t0 = time.monotonic()
         k = None if method == "raw" else known
-        results = held_out_results(method, years, members, mm, nb, k)
+        results = held_out_results(method, years, members, mm, nb, k, workers)
         target_mm = mm if k is None else k + mm
         ds = hindcast.to_dataset(results, cells, target_mm, k)
         model = model_name(key, method)
@@ -242,6 +272,9 @@ def main(argv: list[str] | None = None) -> None:
         "--system", required=True, help="a key of models.yaml c3s.systems"
     )
     parser.add_argument("--method", action="append", choices=METHODS)
+    parser.add_argument(
+        "--workers", type=int, default=1, help="processes for the elr folds"
+    )
     args = parser.parse_args(argv)
     config.load_env()
     run(
@@ -251,6 +284,7 @@ def main(argv: list[str] | None = None) -> None:
         args.start_month,
         args.system,
         tuple(args.method or METHODS),
+        args.workers,
     )
 
 

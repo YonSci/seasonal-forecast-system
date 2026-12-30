@@ -38,3 +38,11 @@ c3s:                          # dynamical forecasts (download list approved 2026
   centres:                    # Climate Data Store originating_centre of a key, where it differs
     eccc_4: eccc
     eccc_5: eccc
+
+multi_system:                 # equal-weight mean of the retained calibrated systems (methodology, step 6)
+  method: regression          # calibration whose skill decides the screening and whose probabilities are averaged
+  keep_rpss_above: 0.0        # a system is kept for a target and start month above this country RPSS (decision 2026-12-30)
+
+hybrid:                       # statistical and dynamical maps combined (decision 2026-12-30)
+  statistical: [eof_baseline, cca]   # both are tried (decision 2026-12-30); which one is published is open
+  equal_within: 0.05          # equal weights where the two RPSS differ by less than this, or both are 0 or below

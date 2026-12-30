@@ -187,3 +187,16 @@ def test_runner_hindcast_scores_with_and_without_an_observed_part(method):
             area["rpss"] > area["rpss_added"]
         )  # the measured February is no longer credited
     assert isinstance(grid, xr.Dataset)
+
+
+def test_parallel_folds_match_the_serial_ones():
+    from seasonal.validation import run_c3s
+
+    years, cells, members, obs = _synthetic(n_years=10, n_members=5)
+    nb = cal.window_neighbours(cells, 1, 0.25)
+    serial = run_c3s.held_out_results("elr", years, members, obs, nb, None, workers=1)
+    parallel = run_c3s.held_out_results("elr", years, members, obs, nb, None, workers=2)
+    for y in years:
+        np.testing.assert_array_equal(
+            serial[int(y)]["probabilities"], parallel[int(y)]["probabilities"]
+        )

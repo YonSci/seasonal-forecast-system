@@ -139,7 +139,7 @@ Canonical correlation analysis between the SST field and the rainfall field is r
 
 ### Stage 2: Calibrated C3S forecasts
 
-- Test each C3S system against CHIRPS over 1993 to 2016, per target and start month, with skill maps and area averages for the two rainfall regimes. Drop the systems with no skill; do not use all of them by default.
+- Test each C3S system against CHIRPS over 1993 to 2016, per target and start month, with skill maps and area averages for the two rainfall regimes. Drop the systems with no skill; do not use all of them by default. A system has skill for a target and start month when its calibrated (ensemble regression) country-average RPSS over 1993 to 2016 is above zero (decision of 2026-12-30). Inside cross-validation the choice is made for each held-out year from the other years' scores, so the held-out year never decides which systems forecast it.
 - Bias-correct and calibrate the retained systems against CHIRPS, as set out under Bias correction and probability calibration.
 - **Systems** (decision of 2026-12-30): for each centre and start month, the system that issued the forecast of the latest season year, with all of its hindcast years from 1993 to 2016, all members; listed in `config/models.yaml` (`c3s.systems`) with the catalogue date. Ten systems from nine centres: ECMWF, Météo-France, UK Met Office, DWD, CMCC, NCEP, JMA, BoM and the two ECCC models. A new system needs its own hindcast and calibration.
 - Add ECMWF forecast SST as a second predictor set, trained on the hindcast. It captures change within the season, such as a decaying El Niño, that lagged observed SST misses.
@@ -147,6 +147,8 @@ Canonical correlation analysis between the SST field and the rainfall field is r
 ### Stage 3: Hybrid
 
 The statistical map and the calibrated dynamical map are combined. Weights come from cross-validated skill over the common 1993 to 2016 period; equal weights are used where the skill difference is small.
+
+Weights (decision of 2026-12-30): at each cell, the tercile probabilities of the two parts are averaged with weights proportional to each part's positive RPSS, the RPSS taken over the same 5 by 5 window as the calibration for stability. The weights are equal where the two RPSS differ by less than 0.05, or where both are zero or below. For each held-out year the RPSS comes from the other years only. For an issue with an observed part, the RPSS is the one against the observed part (`rpss_added`).
 
 The hybrid is built twice, once with the EOF baseline and once with CCA as its statistical part, and both are scored per target and start month against the baseline and each calibrated system. CCA was ahead of the EOF baseline in 7 of 13 target and start-month cases on RPSS in phase 6 (decision of 2026-12-30). Which statistical part the published hybrid uses is not yet decided; see Open decisions.
 
