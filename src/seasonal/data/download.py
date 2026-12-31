@@ -6,10 +6,22 @@ or ``python -m seasonal.data.download c3s --domain <key> --season <key>``.
 
 ``c3s`` fetches the C3S monthly-mean rainfall of every system in models.yaml
 ``c3s.systems`` and the SST of ``c3s.sst_systems``, all ensemble members, for
-the season's start months: one request for the hindcast years and one for the
-real-time years of each system and start month. The years come from the
-Climate Data Store catalogue, saved with the receipts; ``--plan`` lists the
-requests without downloading anything.
+the season's start months, in as few requests as the catalogue allows: the
+Climate Data Store queues every request for hours, whatever its size.
+
+- Rainfall: one request per system version, holding the hindcast and the
+  real-time years and every start month that version is used for. Start
+  months whose catalogue offers different years get their own request, so
+  that every requested (year, start month) exists. The lead months are those
+  any of the request's start months needs; the reader keeps each start
+  month's own.
+- SST: one request per start month, hindcast and real-time years together;
+  all start months in one would be a file of about 3 GB.
+
+The years come from the Climate Data Store catalogue, saved with the
+receipts; the download uses the newest catalogue already saved, so that a
+restarted download makes the same requests (``--refresh-catalogue`` fetches
+today's). ``--plan`` lists the requests without downloading anything.
 
 ``chirps_prelim`` is the CHIRPS v3.0 global preliminary monthly GeoTIFF, used
 only for observed months of an issue whose final file is not out yet
@@ -435,7 +447,7 @@ class C3sJob:
     centre: str
     system: str
     variable: str  # rainfall or sst
-    start_month: int
+    start_months: list[int]
     years: list[int]
     leads: list[int]
     area: list[float]
@@ -448,11 +460,19 @@ class C3sJob:
             "variable": [C3S_VARIABLES[self.variable]],
             "product_type": ["monthly_mean"],
             "year": [str(y) for y in self.years],
-            "month": [f"{self.start_month:02d}"],
+            "month": [f"{m:02d}" for m in self.start_months],
             "leadtime_month": [str(v) for v in self.leads],
             "data_format": "grib",
             "area": self.area,
         }
+
+
+def c3s_file_name(
+    key: str, system: str, variable: str, starts: list[int], years: list[int]
+) -> str:
+    months = "+".join(f"{m:02d}" for m in starts)
+    span = f"{years[0]}-{years[-1]}" if len(years) > 1 else f"{years[0]}"
+    return f"{key}_s{system}_{variable}_start{months}_{span}.grib"
 
 
 def c3s_plan(
@@ -473,55 +493,85 @@ def c3s_plan(
     notes: list[str] = []
     for sys_ in settings.systems.values():
         variables = ["rainfall"] + (["sst"] if sys_.key in settings.sst_systems else [])
-        for start in season.start_months:
-            if start not in sys_.systems:
-                notes.append(
-                    f"{sys_.key}: no system for start month {start} in models.yaml"
-                )
-                continue
-            system = sys_.systems[start]
-            leads = c3s_leads(list(season.months), start)
-            for variable in variables:
+        for variable in variables:
+            # (system, years[, start]) -> start months, in season order
+            groups: dict[tuple, list[int]] = {}
+            for start in season.start_months:
+                if start not in sys_.systems:
+                    if variable == "rainfall":
+                        notes.append(
+                            f"{sys_.key}: no system for start month {start} in models.yaml"
+                        )
+                    continue
+                system = sys_.systems[start]
                 offered = c3s_years(
                     catalogue, sys_.centre, system, C3S_VARIABLES[variable], start
                 )
-                hindcast = [y for y in offered if h0 <= y <= h1]
-                real_time = [y for y in offered if y > h1]
-                missing = sorted(set(range(h0, h1 + 1)) - set(hindcast))
+                years = tuple(y for y in offered if y >= h0)
+                missing = sorted(set(range(h0, h1 + 1)) - set(years))
                 if missing:
                     notes.append(
                         f"{sys_.key} system {system} {variable} start {start:02d}: hindcast lacks {missing}"
                     )
-                for years in (hindcast, real_time):
-                    if not years:
-                        continue
-                    span = (
-                        f"{years[0]}-{years[-1]}" if len(years) > 1 else f"{years[0]}"
+                if not years:
+                    continue
+                group = (system, years) + ((start,) if variable == "sst" else ())
+                groups.setdefault(group, []).append(start)
+            for (system, years, *_), starts in groups.items():
+                leads = sorted(
+                    {v for s in starts for v in c3s_leads(list(season.months), s)}
+                )
+                name = c3s_file_name(sys_.key, system, variable, starts, list(years))
+                jobs.append(
+                    C3sJob(
+                        key=sys_.key,
+                        centre=sys_.centre,
+                        system=system,
+                        variable=variable,
+                        start_months=starts,
+                        years=list(years),
+                        leads=leads,
+                        area=sst_area if variable == "sst" else rain_area,
+                        dest=folder / sys_.key / variable / name,
                     )
-                    dest = (
-                        folder
-                        / sys_.key
-                        / variable
-                        / f"{sys_.key}_s{system}_{variable}_start{start:02d}_{span}.grib"
-                    )
-                    jobs.append(
-                        C3sJob(
-                            key=sys_.key,
-                            centre=sys_.centre,
-                            system=system,
-                            variable=variable,
-                            start_month=start,
-                            years=years,
-                            leads=leads,
-                            area=sst_area if variable == "sst" else rain_area,
-                            dest=dest,
-                        )
-                    )
+                )
     return jobs, notes
 
 
-def c3s_grib_check(path: Path, years: list[int], leads: list[int]) -> dict:
-    """Every requested year and lead is present, each with the same number of members."""
+def c3s_count_check(
+    name: str,
+    counts: dict[tuple[int, int, int], int],
+    years: list[int],
+    start_months: list[int],
+    leads: list[int],
+) -> dict:
+    """counts: GRIB messages per (year, start month, lead). Every requested one
+    must be there, with the same number of members at every lead of a start."""
+    want = {(y, m, v) for y in years for m in start_months for v in leads}
+    if set(counts) != want:
+        missing = sorted(want - set(counts))[:6]
+        extra = sorted(set(counts) - want)[:6]
+        raise OSError(
+            f"{name}: (year, start month, lead) missing {missing}, unexpected {extra}"
+        )
+    members: dict[str, dict[str, int]] = {}
+    uneven = {}
+    for m in start_months:
+        for y in years:
+            n = {counts[(y, m, v)] for v in leads}
+            if len(n) > 1:
+                uneven[f"{y}-{m:02d}"] = sorted(n)
+            else:
+                members.setdefault(f"{m:02d}", {})[str(y)] = n.pop()
+    if uneven:
+        raise OSError(f"{name}: member counts differ between leads in {uneven}")
+    return {"grib_messages": sum(counts.values()), "members_by_year": members}
+
+
+def c3s_grib_check(
+    path: Path, years: list[int], start_months: list[int], leads: list[int]
+) -> dict:
+    """Read the start date and lead of every GRIB message and check them."""
     import collections
 
     import eccodes
@@ -534,21 +584,10 @@ def c3s_grib_check(path: Path, years: list[int], leads: list[int]) -> dict:
             except eccodes.KeyValueNotFoundError:
                 date = eccodes.codes_get(gid, "dataDate")
             lead = eccodes.codes_get(gid, "forecastMonth")
-            counts[(int(str(date)[:4]), int(lead))] += 1
+            d = str(date)
+            counts[(int(d[:4]), int(d[4:6]), int(lead))] += 1
             eccodes.codes_release(gid)
-    want = {(y, v) for y in years for v in leads}
-    if set(counts) != want:
-        missing = sorted(want - set(counts))[:6]
-        extra = sorted(set(counts) - want)[:6]
-        raise OSError(
-            f"{path.name}: (year, lead) missing {missing}, unexpected {extra}"
-        )
-    per_year = {y: {counts[(y, v)] for v in leads} for y in years}
-    uneven = {y: sorted(n) for y, n in per_year.items() if len(n) > 1}
-    if uneven:
-        raise OSError(f"{path.name}: member counts differ between leads in {uneven}")
-    members = {y: n.pop() for y, n in per_year.items()}
-    return {"grib_messages": sum(counts.values()), "members_by_year": members}
+    return c3s_count_check(path.name, counts, years, start_months, leads)
 
 
 def _c3s_one(job: C3sJob, dataset: str, receipts: Receipts) -> str:
@@ -561,7 +600,7 @@ def _c3s_one(job: C3sJob, dataset: str, receipts: Receipts) -> str:
     request = job.request()
     cdsapi.Client(quiet=True, progress=False).retrieve(dataset, request, str(part))
     try:
-        found = c3s_grib_check(part, job.years, job.leads)
+        found = c3s_grib_check(part, job.years, job.start_months, job.leads)
     except Exception:
         part.replace(job.dest.with_name(job.dest.name + ".rejected"))
         raise
@@ -586,12 +625,18 @@ def download_c3s(
     data_dir: Path | None = None,
     plan_only: bool = False,
     only: tuple[str, ...] = (),
+    refresh_catalogue: bool = False,
 ) -> dict[str, int]:
-    """One request at a time: the Climate Data Store queues each request per dataset."""
+    """One request at a time, as the Climate Data Store asks."""
     settings = config.c3s_settings()
     folder = c3s_dir(data_dir)
     folder.mkdir(parents=True, exist_ok=True)
-    catalogue_path = fetch_c3s_catalogue(settings.dataset, folder)
+    saved = sorted(folder.glob("catalogue_*.json"))
+    if saved and not refresh_catalogue:
+        catalogue_path = saved[-1]
+    else:
+        catalogue_path = fetch_c3s_catalogue(settings.dataset, folder)
+    print(f"catalogue: {catalogue_path.name}")
     catalogue = json.loads(catalogue_path.read_text(encoding="utf-8"))
     jobs, notes = c3s_plan(domain, season, catalogue, data_dir, settings)
     if only:
@@ -604,7 +649,8 @@ def download_c3s(
         rel = job.dest.relative_to(folder)
         if plan_only:
             print(
-                f"plan {rel}: {len(job.years)} years, leads {job.leads}, area {job.area}"
+                f"plan {rel}: {len(job.years)} years, start months "
+                f"{job.start_months}, leads {job.leads}, area {job.area}"
             )
             continue
         r = receipts.setdefault(job.dest.parent, Receipts(job.dest.parent))
@@ -634,6 +680,11 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument(
         "--system", action="append", help="c3s only: limit to these keys of c3s.systems"
     )
+    parser.add_argument(
+        "--refresh-catalogue",
+        action="store_true",
+        help="c3s only: plan from today's catalogue, not the newest one saved",
+    )
     parser.add_argument("--first", help="first month, YYYY-MM")
     parser.add_argument("--last", help="last month, YYYY-MM")
     parser.add_argument("--iso3", help="country code for boundaries, e.g. ETH")
@@ -657,6 +708,7 @@ def main(argv: list[str] | None = None) -> None:
             config.seasons()[args.season],
             plan_only=args.plan,
             only=tuple(args.system or ()),
+            refresh_catalogue=args.refresh_catalogue,
         )
         print(f"c3s: {counts}")
         if counts["failed"]:

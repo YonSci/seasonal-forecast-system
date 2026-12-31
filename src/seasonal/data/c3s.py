@@ -3,8 +3,10 @@
 Run as ``python -m seasonal.data.c3s --domain <key> --season <key> [--system KEY]``.
 For every system of models.yaml ``c3s.systems`` and every start month of the
 season it reads the files ``download c3s`` wrote under
-``<SEASONAL_DATA_DIR>/raw/c3s/<key>/<variable>/`` (the hindcast years and the
-real-time years) and writes one store per system, variable and start month:
+``<SEASONAL_DATA_DIR>/raw/c3s/<key>/<variable>/``, found through their
+receipts (a file may hold several start months and both the hindcast and the
+real-time years), and writes one store per system, variable and start month,
+with that start month's own lead months:
 
 - rainfall: ``zarr/c3s_<key>_rainfall_start<MM>_<domain>.zarr``, the monthly
   total in mm (the monthly mean rate times the length of the month),
@@ -26,7 +28,6 @@ from __future__ import annotations
 import argparse
 import calendar
 import json
-import re
 import shutil
 from pathlib import Path
 
@@ -35,13 +36,9 @@ import xarray as xr
 
 from seasonal import config
 from seasonal.data import grid
-from seasonal.data.download import c3s_dir, sha256
+from seasonal.data.download import c3s_dir, c3s_leads, sha256
 
 VARIABLES = {"rainfall": "tprate", "sst": "sst"}
-FILE = re.compile(
-    r"^(?P<key>.+)_s(?P<system>[^_]+)_(?P<variable>rainfall|sst)_start(?P<start>\d\d)_"
-    r"(?P<first>\d{4})(?:-(?P<last>\d{4}))?\.grib$"
-)
 
 
 def store_path(
@@ -75,16 +72,22 @@ def open_c3s(
 def find_files(
     folder: Path, key: str, system: str, variable: str, start: int
 ) -> list[Path]:
+    """The files whose receipt requested this system, variable and start month."""
+    path = folder / "receipts.json"
+    receipts = json.loads(path.read_text()) if path.exists() else {}
+    from seasonal.data.download import C3S_VARIABLES
+
     out = []
-    for p in sorted(folder.glob("*.grib")) if folder.exists() else []:
-        m = FILE.match(p.name)
-        if m and (m["key"], m["system"], m["variable"], int(m["start"])) == (
-            key,
-            system,
-            variable,
-            start,
+    for name, rec in sorted(receipts.items()):
+        req = rec.get("request", {})
+        if (
+            name.startswith(f"{key}_s")
+            and req.get("system") == system
+            and C3S_VARIABLES[variable] in req.get("variable", [])
+            and f"{start:02d}" in req.get("month", [])
+            and (folder / name).exists()
         ):
-            out.append(p)
+            out.append(folder / name)
     return out
 
 
@@ -103,9 +106,17 @@ def month_seconds(years: np.ndarray, start_month: int, leads: np.ndarray) -> np.
     return out
 
 
-def standardise(ds: xr.Dataset, variable: str, start_month: int) -> xr.DataArray:
+def standardise(
+    ds: xr.Dataset, variable: str, start_month: int, leads: list[int] | None = None
+) -> xr.DataArray:
     """cfgrib output (number, forecastMonth, time, latitude, longitude) to
-    (year, member, lead, lat, lon), latitude ascending."""
+    (year, member, lead, lat, lon) of one start month, latitude ascending.
+
+    A file can hold several start months: only this one's start dates are
+    kept, and only ``leads`` when given. Members that are empty for every
+    kept start date (a file's real-time years have more members than its
+    hindcast) are dropped. Lazy: nothing is read until the result is used.
+    """
     da = ds[VARIABLES[variable]]
     for dim in ("number", "time", "forecastMonth"):
         if dim not in da.dims:
@@ -120,29 +131,41 @@ def standardise(ds: xr.Dataset, variable: str, start_month: int) -> xr.DataArray
     )
     starts = da["time"].values.astype("datetime64[M]")
     months = (starts.astype(int) % 12) + 1
-    if (months != start_month).any():
+    if not (months == start_month).any():
         raise ValueError(
-            f"start dates {sorted(set(months))} are not month {start_month}"
+            f"no start dates in month {start_month}; the file has {sorted(set(months.tolist()))}"
         )
-    years = starts.astype("datetime64[Y]").astype(int) + 1970
+    da = da.isel(time=np.flatnonzero(months == start_month))
+    years = da["time"].values.astype("datetime64[Y]").astype(int) + 1970
     da = da.assign_coords(time=years).rename({"time": "year"})
+    if leads is not None:
+        lacking = sorted(set(leads) - set(da["lead"].values.tolist()))
+        if lacking:
+            raise ValueError(
+                f"start month {start_month}: the file lacks leads {lacking}"
+            )
+        da = da.sel(lead=list(leads))
     keep = set(da.dims)
     da = da.drop_vars([c for c in da.coords if c not in keep])
     da = da.transpose("year", "member", "lead", "lat", "lon").sortby("lat")
     return da.astype("float64")
 
 
-def _read(path: Path, variable: str, start_month: int) -> xr.DataArray:
-    ds = xr.open_dataset(
+def _open(path: Path) -> xr.Dataset:
+    """Open a GRIB file once, lazily: each start month's selection reads only
+    its own messages."""
+    return xr.open_dataset(
         path,
         engine="cfgrib",
         backend_kwargs={"indexpath": "", "time_dims": ("forecastMonth", "time")},
         decode_timedelta=False,
+        chunks={"time": 1},
     )
-    try:
-        return standardise(ds, variable, start_month).load()
-    finally:
-        ds.close()
+
+
+def _drop_empty_members(da: xr.DataArray) -> xr.DataArray:
+    filled = np.isfinite(da.isel(lead=0)).any(("year", "lat", "lon")).values
+    return da.isel(member=np.flatnonzero(filled))
 
 
 def to_rainfall_mm(rate: xr.DataArray, start_month: int) -> xr.DataArray:
@@ -182,10 +205,14 @@ def ingest_one(
     sys_: config.C3sSystem,
     variable: str,
     start_month: int,
+    leads: list[int],
     domain: config.Domain,
     catalogue: str,
+    opened: dict[Path, xr.Dataset],
     data_dir: Path | None = None,
 ) -> Path | None:
+    """One store; ``opened`` holds the GRIB files already open, so that a file
+    holding several start months is opened once."""
     system = sys_.systems[start_month]
     folder = c3s_dir(data_dir) / sys_.key / variable
     files = find_files(folder, sys_.key, system, variable, start_month)
@@ -193,17 +220,19 @@ def ingest_one(
         return None
     receipts = json.loads((folder / "receipts.json").read_text())
     for path in files:
-        rec = receipts.get(path.name)
-        if (
-            rec is None
-            or path.stat().st_size != rec["bytes"]
-            or sha256(path) != rec["sha256"]
-        ):
-            raise ValueError(f"{path.name} is missing a receipt or does not match it")
-    parts = [_read(p, variable, start_month) for p in files]
+        if path not in opened:
+            rec = receipts[path.name]
+            if path.stat().st_size != rec["bytes"] or sha256(path) != rec["sha256"]:
+                raise ValueError(f"{path.name} does not match its receipt")
+            opened[path] = _open(path)
+    parts = [
+        _drop_empty_members(standardise(opened[p], variable, start_month, leads))
+        for p in files
+    ]
     if variable == "rainfall":
         parts = [
-            to_analysis_grid(to_rainfall_mm(p, start_month), domain) for p in parts
+            to_analysis_grid(to_rainfall_mm(p.load(), start_month), domain)
+            for p in parts
         ]
     else:
         parts = [p.assign_coords(lon=p["lon"] % 360).sortby("lon") for p in parts]
@@ -211,7 +240,7 @@ def ingest_one(
     da = da.assign_coords(
         valid_month=("lead", valid_months(start_month, da["lead"].values))
     )
-    members = np.isfinite(da.isel(lead=0, lat=0, lon=0)).sum("member").values
+    members = np.isfinite(da.isel(lead=0)).any(("lat", "lon")).sum("member").values
     ds = da.to_dataset(name=variable)
     ds[variable].attrs = {
         "units": "mm per month" if variable == "rainfall" else "K",
@@ -261,17 +290,32 @@ def ingest(
         if only and sys_.key not in only:
             continue
         variables = ["rainfall"] + (["sst"] if sys_.key in settings.sst_systems else [])
-        for start in season.start_months:
-            if start not in sys_.systems:
-                continue
-            for variable in variables:
-                store = ingest_one(sys_, variable, start, domain, catalogue, data_dir)
-                if store is None:
-                    counts["no files"] += 1
-                    print(f"no files: {sys_.key} {variable} start {start:02d}")
-                else:
-                    counts["written"] += 1
-                    print(f"wrote {store.name}", flush=True)
+        for variable in variables:
+            opened: dict[Path, xr.Dataset] = {}
+            try:
+                for start in season.start_months:
+                    if start not in sys_.systems:
+                        continue
+                    leads = c3s_leads(list(season.months), start)
+                    store = ingest_one(
+                        sys_,
+                        variable,
+                        start,
+                        leads,
+                        domain,
+                        catalogue,
+                        opened,
+                        data_dir,
+                    )
+                    if store is None:
+                        counts["no files"] += 1
+                        print(f"no files: {sys_.key} {variable} start {start:02d}")
+                    else:
+                        counts["written"] += 1
+                        print(f"wrote {store.name}", flush=True)
+            finally:
+                for ds in opened.values():
+                    ds.close()
     return counts
 
 
