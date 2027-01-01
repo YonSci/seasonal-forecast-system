@@ -109,8 +109,14 @@ def month_seconds(years: np.ndarray, start_month: int, leads: np.ndarray) -> np.
 def standardise(
     ds: xr.Dataset, variable: str, start_month: int, leads: list[int] | None = None
 ) -> xr.DataArray:
-    """cfgrib output (number, forecastMonth, time, latitude, longitude) to
-    (year, member, lead, lat, lon) of one start month, latitude ascending.
+    """cfgrib output (number, forecastMonth, time or indexing_time, latitude,
+    longitude) to (year, member, lead, lat, lon) of one start month, latitude
+    ascending.
+
+    The start of a forecast is its nominal start, ``indexing_time``, when the
+    file has one: a lagged ensemble (UK Met Office, JMA, NCEP, BoM) starts its
+    members on several days, up to a month before the nominal start, and every
+    one of them belongs to the forecast of the nominal start month.
 
     A file can hold several start months: only this one's start dates are
     kept, and only ``leads`` when given. Members that are empty for every
@@ -118,6 +124,8 @@ def standardise(
     hindcast) are dropped. Lazy: nothing is read until the result is used.
     """
     da = ds[VARIABLES[variable]]
+    if "indexing_time" in da.dims:
+        da = da.drop_vars("time", errors="ignore").rename({"indexing_time": "time"})
     for dim in ("number", "time", "forecastMonth"):
         if dim not in da.dims:
             da = da.expand_dims(dim)
@@ -151,16 +159,50 @@ def standardise(
     return da.astype("float64")
 
 
+def _has_nominal_start(path: Path) -> bool:
+    """Whether the file's messages carry ``indexingDate``, the nominal start."""
+    import eccodes
+
+    with path.open("rb") as f:
+        gid = eccodes.codes_grib_new_from_file(f)
+        if gid is None:
+            raise ValueError(f"{path.name} holds no GRIB message")
+        try:
+            return bool(eccodes.codes_is_defined(gid, "indexingDate"))
+        finally:
+            eccodes.codes_release(gid)
+
+
 def _open(path: Path) -> xr.Dataset:
-    """Open a GRIB file once, lazily: each start month's selection reads only
-    its own messages."""
+    """Open a GRIB file once, lazily, indexed by the nominal start when the file
+    has one: each start month's selection reads only its own messages."""
+    start = "indexing_time" if _has_nominal_start(path) else "time"
     return xr.open_dataset(
         path,
         engine="cfgrib",
-        backend_kwargs={"indexpath": "", "time_dims": ("forecastMonth", "time")},
+        backend_kwargs={"indexpath": "", "time_dims": ("forecastMonth", start)},
         decode_timedelta=False,
-        chunks={"time": 1},
+        chunks={start: 1},
     )
+
+
+def check_members(
+    found: dict[int, int], receipts: list[dict], start_month: int
+) -> None:
+    """The members stored for each year must be those the download counted."""
+    want: dict[int, int] = {}
+    for rec in receipts:
+        counted = rec.get("members_by_year", {}).get(f"{start_month:02d}", {})
+        want.update({int(y): int(n) for y, n in counted.items()})
+    if found != want:
+        diff = {
+            y: (found.get(y), want.get(y))
+            for y in sorted(set(found) | set(want))
+            if found.get(y) != want.get(y)
+        }
+        raise ValueError(
+            f"start month {start_month}: members (stored, downloaded) differ in {diff}"
+        )
 
 
 def _drop_empty_members(da: xr.DataArray) -> xr.DataArray:
@@ -241,6 +283,11 @@ def ingest_one(
         valid_month=("lead", valid_months(start_month, da["lead"].values))
     )
     members = np.isfinite(da.isel(lead=0)).any(("lat", "lon")).sum("member").values
+    check_members(
+        {int(y): int(n) for y, n in zip(da["year"].values, members, strict=True)},
+        [receipts[p.name] for p in files],
+        start_month,
+    )
     ds = da.to_dataset(name=variable)
     ds[variable].attrs = {
         "units": "mm per month" if variable == "rainfall" else "K",

@@ -255,3 +255,29 @@ def test_hindcast_and_real_time_are_joined_with_members_padded():
     assert np.isnan(both.sel(year=1993, member=3)).all()
     with pytest.raises(ValueError, match="more than one file"):
         c3s.combine([hind, hind])
+
+
+def test_a_lagged_ensemble_is_read_by_its_nominal_start():
+    # members started in the month before belong to the nominal start month
+    ds = _cfgrib_like(4, [2000, 2001], members=4, leads=(1, 2))
+    ds = ds.rename({"time": "indexing_time"})
+    ds = ds.assign_coords(
+        time=("indexing_time", ds["indexing_time"].values - np.timedelta64(7, "D"))
+    )
+    apr = c3s.standardise(ds, "rainfall", 4)
+    assert list(apr["year"].values) == [2000, 2001]
+    assert apr.sizes["member"] == 4
+    with pytest.raises(ValueError, match="no start dates in month 3"):
+        c3s.standardise(ds, "rainfall", 3)
+
+
+def test_stored_members_must_be_those_the_download_counted():
+    receipts = [
+        {"members_by_year": {"04": {"2000": 28, "2001": 28}, "05": {"2000": 28}}},
+        {"members_by_year": {"04": {"2026": 60}}},
+    ]
+    c3s.check_members({2000: 28, 2001: 28, 2026: 60}, receipts, 4)
+    with pytest.raises(ValueError, match=r"2000: \(7, 28\)"):
+        c3s.check_members({2000: 7, 2001: 28, 2026: 60}, receipts, 4)
+    with pytest.raises(ValueError, match="2026"):
+        c3s.check_members({2000: 28, 2001: 28}, receipts, 4)

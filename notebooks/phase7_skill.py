@@ -76,14 +76,16 @@ DIVERGING = [
 BOUNDS = [-1.0, -0.3, -0.2, -0.1, -0.03, 0.03, 0.1, 0.2, 0.3, 1.0]
 
 
-def score(data: Path, model: str, target: str, start: int) -> float:
+def score(
+    data: Path, domain: str, season: str, model: str, target: str, start: int
+) -> float:
     path = (
         data
         / "outputs"
         / "hindcast"
         / model
-        / "ethiopia"
-        / "belg"
+        / domain
+        / season
         / target
         / f"start{start:02d}"
         / "skill.json"
@@ -157,6 +159,8 @@ def table(values: np.ndarray, rows: list[str]) -> str:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--domain", required=True)
+    parser.add_argument("--season", required=True)
     parser.add_argument("--data", default=str(ROOT / "data"))
     args = parser.parse_args()
     data = Path(args.data)
@@ -164,7 +168,10 @@ def main() -> None:
     for method in ("raw", "regression", "elr"):
         v = np.array(
             [
-                [score(data, f"c3s_{s}_{method}", t, m) for t, m in CASES]
+                [
+                    score(data, args.domain, args.season, f"c3s_{s}_{method}", t, m)
+                    for t, m in CASES
+                ]
                 for s in SYSTEMS
             ]
         )
@@ -183,7 +190,12 @@ def main() -> None:
                     f"{t} {m}: {k}" for (t, m), k in zip(CASES, kept, strict=True)
                 )
             )
-    v = np.array([[score(data, model, t, m) for t, m in CASES] for model in COMPARE])
+    v = np.array(
+        [
+            [score(data, args.domain, args.season, model, t, m) for t, m in CASES]
+            for model in COMPARE
+        ]
+    )
     rows = [LABELS[m] for m in COMPARE]
     print(f"\n### Comparison\n\n{table(v, rows)}")
     heatmap(
