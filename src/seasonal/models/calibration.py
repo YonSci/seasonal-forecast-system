@@ -250,6 +250,96 @@ def calibrate_held_out(
     )
 
 
+def member_draws(
+    n_present: int, n_members: int, draws: int, rng: np.random.Generator
+) -> np.ndarray:
+    """(draw, member) indices of random subsets of n_members of n_present members,
+    each drawn without replacement. With no more members than n_members, one
+    draw of every member: nothing is left out and nothing repeated."""
+    if n_present < 1 or n_members < 1 or draws < 1:
+        raise ValueError("need at least one member, one member per draw and one draw")
+    if n_present <= n_members:
+        return np.arange(n_present)[None, :]
+    return np.stack(
+        [rng.choice(n_present, n_members, replace=False) for _ in range(draws)]
+    )
+
+
+@dataclass(frozen=True)
+class Realtime:
+    """The calibrated forecast of one real-time ensemble."""
+
+    centre: (
+        np.ndarray
+    )  # (cell,) square-root rainfall of the months forecast, mean over the draws
+    width: np.ndarray  # (cell,) residual error of the hindcast fit
+    slope: np.ndarray  # (cell,)
+    median_mm: np.ndarray  # (cell,) of the whole target, from the mean centre
+    probabilities: np.ndarray  # (3, cell), mean over the draws
+    n_hindcast_members: int  # members of the smallest hindcast year
+    n_realtime_members: int  # members present in the real-time ensemble
+    n_draws: int
+    n_members_per_draw: int
+
+
+def calibrate_realtime(
+    members_mm: np.ndarray,
+    totals_mm: np.ndarray,
+    members_new: np.ndarray,
+    nb: np.ndarray,
+    bounds_mm: np.ndarray,
+    draws: int,
+    rng: np.random.Generator,
+    known_new: np.ndarray | None = None,
+) -> Realtime:
+    """Ensemble regression fitted on every hindcast year, applied to a real-time ensemble.
+
+    members_mm (year, member, cell) and totals_mm (year, cell): the hindcast
+    and CHIRPS over the months forecast, as for calibrate_held_out. members_new
+    (member, cell): the real-time totals; members absent from the ensemble are
+    NaN at every cell. bounds_mm (2, cell): the tercile boundaries of the whole
+    target, from the fixed reference period. known_new (cell,): the observed
+    part of the issue year, or None.
+
+    A real-time ensemble larger than the hindcast one has a less noisy mean
+    than the means the slope and width were fitted on. Each draw therefore
+    takes as many members as the smallest hindcast year has, at random without
+    replacement; every draw is calibrated with the same fit, and the
+    probabilities are the mean over the draws (proposed by Claude and
+    implemented at the user's request of 2027-01-01; awaiting review).
+    """
+    present = np.isfinite(members_new).all(1)
+    partial = np.isfinite(members_new).any(1) & ~present
+    if partial.any():
+        raise ValueError("a real-time member is missing at some cells of the area")
+    new = members_new[present]
+    counts = np.isfinite(members_mm).all(2).sum(1)
+    n_h = int(counts.min())
+    index = member_draws(new.shape[0], n_h, draws, rng)
+    x = ensemble_mean_sqrt(members_mm)
+    y = np.sqrt(totals_mm)
+    root = np.sqrt(np.clip(new, 0.0, None))
+    x_draws = root[index].mean(1)  # (draw, cell)
+    probs, centres = [], []
+    for x_new in x_draws:
+        centre, width, slope = _regression(x, y, x_new, nb)
+        probs.append(eof._target_outputs(centre, width, bounds_mm, known_new)[1])
+        centres.append(centre)
+    centre = np.mean(centres, 0)
+    median, _ = eof._target_outputs(centre, width, bounds_mm, known_new)
+    return Realtime(
+        centre=centre,
+        width=width,
+        slope=slope,
+        median_mm=median,
+        probabilities=np.mean(probs, 0),
+        n_hindcast_members=n_h,
+        n_realtime_members=int(new.shape[0]),
+        n_draws=int(index.shape[0]),
+        n_members_per_draw=int(index.shape[1]),
+    )
+
+
 def raw_probabilities(
     years: np.ndarray, members_mm: np.ndarray, held_out: int
 ) -> np.ndarray:

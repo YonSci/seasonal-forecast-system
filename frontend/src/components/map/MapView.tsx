@@ -8,6 +8,7 @@ import { LAYER_ORDER, WHOLE_SEASON } from "@/config/site";
 import { monthSpan, sharePercent } from "@/lib/format";
 import { isObserved, scoresAdded } from "@/lib/kind";
 import type { Published } from "@/lib/types";
+import { CoordinateForm } from "./CoordinateForm";
 import { Legend } from "./Legend";
 import { PointPanel } from "./PointPanel";
 
@@ -150,6 +151,7 @@ export function MapView({
           observed={observed}
           added={scoresAdded(meta)}
         />
+        <CoordinateForm bounds={meta.grid.bounds} onPick={onPick} />
         {picked && (
           <PointPanel
             entry={current.entry}

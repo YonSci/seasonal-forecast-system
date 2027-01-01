@@ -21,6 +21,9 @@ c3s:                          # dynamical forecasts (download list approved 2026
   sst_area: {south: -30, north: 45, west: 0, east: -80}   # holds every SST box and the CCA field; crosses the date line
   sst_systems: [ecmwf]        # forecast SST predictors come from ECMWF only
   pool_half_width: 2          # calibration pools a (2 * 2 + 1) = 5 by 5 window of analysis cells (decision 2026-12-30)
+  realtime_members:           # a real-time ensemble larger than its hindcast (proposed 2027-01-01; awaiting review)
+    draws: 100                # random subsets, each the size of the smallest hindcast year; probabilities averaged
+    seed: 20270101            # with the system, season year and start month, fixes every draw
   # The system that issued the 2026 forecast for each start month, from the
   # Climate Data Store catalogue of 2026-12-30. Each start month is its own
   # model; its hindcast is that system's, so a new system needs a new hindcast.
@@ -44,5 +47,8 @@ multi_system:                 # equal-weight mean of the retained calibrated sys
   keep_rpss_above: 0.0        # a system is kept for a target and start month above this country RPSS (decision 2026-12-30)
 
 hybrid:                       # statistical and dynamical maps combined (decision 2026-12-30)
-  statistical: [eof_baseline, cca]   # both are tried (decision 2026-12-30); which one is published is open
+  statistical: [eof_baseline, cca]   # both are built and scored; a recorded comparison, not published
   equal_within: 0.05          # equal weights where the two RPSS differ by less than this, or both are 0 or below
+
+published:                    # the model the site publishes, for every target and start month
+  model: c3s_multi_regression # the multi-system mean: the hybrids do not beat it (proposed 2027-01-01; awaiting review)

@@ -132,3 +132,29 @@ def hybrid(
         equal_within,
     )
     return w[..., None] * p_stat + (1 - w[..., None]) * p_dyn, w
+
+
+def realtime_multi_system(
+    probs: dict[str, np.ndarray],
+    centres: dict[str, np.ndarray],
+    scores: dict[str, float],
+    keep_above: float,
+) -> tuple[np.ndarray, np.ndarray, list[str]]:
+    """The published multi-system forecast of one issue: the equal-weight mean of
+    the probabilities (3, cell) and of the centres (cell,) of the systems kept.
+
+    A system is kept when its hindcast score, over every hindcast year, is
+    above keep_above: the same rule as in the hindcast, where each held-out
+    year is judged from the other years. Systems without a real-time forecast
+    are simply absent from probs. Raises ValueError when none is kept.
+    """
+    kept = [k for k in probs if scores[k] > keep_above]
+    if not kept:
+        raise ValueError(
+            f"no system with a real-time forecast has a hindcast score above {keep_above}"
+        )
+    return (
+        np.mean([probs[k] for k in kept], 0),
+        np.mean([centres[k] for k in kept], 0),
+        kept,
+    )

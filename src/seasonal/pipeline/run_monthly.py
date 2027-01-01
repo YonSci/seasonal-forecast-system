@@ -10,12 +10,17 @@ Without ``--year`` and ``--start-month`` the issue is the current month of the
 current year, if it is one of the season's start months; otherwise there is
 no issue to run. The targets are the whole season and its sub-seasons of
 ``config/seasons.yaml``. A target already complete at the issue is published
-as observed; every other target is forecast. A forecast needs the
+as observed; every other target is forecast, with the model of
+``published.model`` in ``config/models.yaml``. A forecast needs the
 cross-validated skill of its model, target and issue for the skill mask, so
-its hindcast is run first, every time: run_skill reuses the folds whose inputs
-and settings are unchanged (its cache fingerprint) and refits the rest, so a
-hindcast is never stale and records the code of the run (methodology, Monthly
-forecast updates; phase 6 open questions 4 and 5, answered 2026-12-30).
+its hindcast is run first, every time, so that a hindcast is never stale and
+records the code of the run (methodology, Monthly forecast updates; phase 6
+open questions 4 and 5, answered 2026-12-30):
+
+- the EOF baseline: run_skill, which reuses the folds whose inputs and
+  settings are unchanged (its cache fingerprint) and refits the rest;
+- the multi-system mean: the regression hindcast of every C3S system with a
+  system for the start month (seconds each), then the multi-system hindcast.
 
 Issued forecasts, their archive and the schedule come with phase 8; only
 demonstrations are written now.
@@ -30,7 +35,7 @@ import time
 from seasonal import config
 from seasonal.data.targets import issue_parts, target_months
 from seasonal.outputs import publish
-from seasonal.validation import run_skill
+from seasonal.validation import run_c3s, run_combined, run_skill
 
 
 def plan(season: config.Season, start_month: int) -> dict[str, str]:
@@ -52,6 +57,34 @@ def issue_of(today: dt.date, season: config.Season) -> tuple[int, int] | None:
     return None
 
 
+def run_hindcast(
+    model: str,
+    domain: str,
+    season_key: str,
+    target: str,
+    start_month: int,
+    workers: int = 1,
+) -> None:
+    """Rerun the hindcast whose skill masks the published forecast of one target."""
+    common = [
+        "--domain",
+        domain,
+        "--season",
+        season_key,
+        "--target",
+        target,
+        "--start-month",
+        str(start_month),
+    ]
+    if model == publish.MULTI_MODEL:
+        for key, sys_ in config.c3s_settings().systems.items():
+            if start_month in sys_.systems:
+                run_c3s.main([*common, "--system", key, "--method", "regression"])
+        run_combined.main([*common, "--kind", "multi"])
+        return
+    run_skill.main([*common, "--model", model, "--workers", str(workers)])
+
+
 def run_issue(
     domain: str,
     season_key: str,
@@ -62,26 +95,12 @@ def run_issue(
 ) -> list[dict]:
     """Publish every target of one issue; returns their metadata, in plan order."""
     season = config.seasons()[season_key]
+    model = config.published_model()
     metas = []
     for target, kind in plan(season, start_month).items():
         if kind == "forecast":
-            print(f"hindcast of {target}, start month {start_month}")
-            run_skill.main(
-                [
-                    "--domain",
-                    domain,
-                    "--season",
-                    season_key,
-                    "--target",
-                    target,
-                    "--model",
-                    publish.MODEL,
-                    "--start-month",
-                    str(start_month),
-                    "--workers",
-                    str(workers),
-                ]
-            )
+            print(f"hindcast of {target}, start month {start_month} ({model})")
+            run_hindcast(model, domain, season_key, target, start_month, workers)
         started = time.monotonic()
         meta = publish.publish(
             domain, season_key, target, season_year, start_month, status

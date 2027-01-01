@@ -77,6 +77,8 @@ def _settings() -> config.C3sSettings:
             "ukmo": config.C3sSystem("ukmo", "ukmo", {1: "604"}),
         },
         pool_half_width=2,
+        realtime_draws=100,
+        realtime_seed=1,
     )
 
 

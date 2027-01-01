@@ -249,7 +249,7 @@ def test_a_complete_target_is_published_as_observed(tmp_path):
     context = {
         "status": "demonstration",
         "kind": "observed",
-        "model": publish.MODEL,
+        "model": publish.EOF_MODEL,
         "domain": "dom",
         "season": "test",
         "target": "season",
@@ -341,7 +341,7 @@ def test_publish_masks_with_the_added_skill_where_there_is_one(tmp_path, monkeyp
 
     monkeypatch.setenv(config.DATA_DIR_VAR, str(tmp_path))
     maps = config.map_settings()
-    folder = run_skill.output_dir(publish.MODEL, "dom", "test", "season", 3)
+    folder = run_skill.output_dir(publish.EOF_MODEL, "dom", "test", "season", 3)
     folder.mkdir(parents=True)
     grid = xr.Dataset(
         {
@@ -352,19 +352,23 @@ def test_publish_masks_with_the_added_skill_where_there_is_one(tmp_path, monkeyp
     )
     grid.to_zarr(folder / f"skill_{maps.skill_period}.zarr", consolidated=False)
     info = {
-        "model": publish.MODEL,
+        "model": publish.EOF_MODEL,
         "created_utc": "2026-12-30T00:00:00+00:00",
         "code_commit": "test",
         "periods": {maps.skill_period: {"years": [1993, 2004]}},
     }
     (folder / "skill.json").write_text(json.dumps(info))
-    score, source = publish.load_skill("dom", "test", "season", 3, maps)
+    score, source = publish.load_skill(
+        "dom", "test", "season", 3, maps, publish.EOF_MODEL
+    )
     assert source["score"] == "rpss_added"
     np.testing.assert_allclose(score.values, -0.1)
     grid[["rpss"]].to_zarr(
         folder / f"skill_{maps.skill_period}.zarr", mode="w", consolidated=False
     )
-    score, source = publish.load_skill("dom", "test", "season", 3, maps)
+    score, source = publish.load_skill(
+        "dom", "test", "season", 3, maps, publish.EOF_MODEL
+    )
     assert source["score"] == "rpss"
 
 
@@ -372,6 +376,7 @@ def test_monthly_run_calls_the_hindcast_of_every_forecast_target(monkeypatch):
     """Phase 6 open questions 4 and 5: never reuse a hindcast without rescoring it."""
     calls, published = [], []
     monkeypatch.setattr(config, "seasons", lambda: {"test": SEASON})
+    monkeypatch.setattr(config, "published_model", lambda: "eof_baseline")
     monkeypatch.setattr(
         run_monthly.run_skill,
         "main",
@@ -387,3 +392,21 @@ def test_monthly_run_calls_the_hindcast_of_every_forecast_target(monkeypatch):
     run_monthly.run_issue("dom", "test", 2004, 4, "demonstration")
     assert published == ["season", "FM", "AM"]
     assert calls == ["season", "AM"]  # FM is complete at the April issue: observed
+
+
+def test_monthly_run_reruns_every_system_then_the_multi_system_hindcast(monkeypatch):
+    """The multi-system mean's mask needs its own hindcast, from fresh system hindcasts."""
+    calls = []
+    monkeypatch.setattr(
+        run_monthly.run_c3s,
+        "main",
+        lambda argv: calls.append(("c3s", argv[argv.index("--system") + 1])),
+    )
+    monkeypatch.setattr(
+        run_monthly.run_combined,
+        "main",
+        lambda argv: calls.append(("multi", argv[argv.index("--kind") + 1])),
+    )
+    run_monthly.run_hindcast(publish.MULTI_MODEL, "ethiopia", "belg", "season", 1)
+    systems = [k for k, s in config.c3s_settings().systems.items() if 1 in s.systems]
+    assert calls == [("c3s", k) for k in systems] + [("multi", "multi")]

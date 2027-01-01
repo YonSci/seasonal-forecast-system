@@ -46,7 +46,7 @@ def published(tmp_path_factory) -> Path:
     out = publish.published_dir(root, "dom", "test", "2004-01", "season")
     context = {
         "status": "demonstration",
-        "model": publish.MODEL,
+        "model": publish.EOF_MODEL,
         "domain": "dom",
         "season": "test",
         "target": "season",

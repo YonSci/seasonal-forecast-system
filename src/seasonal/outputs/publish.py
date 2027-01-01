@@ -1,4 +1,4 @@
-"""Publish one forecast of the EOF baseline as maps, point values and metadata.
+"""Publish one forecast of the published model as maps, point values and metadata.
 
 Run as::
 
@@ -6,8 +6,13 @@ Run as::
         --target <season|sub-season key> --year <season year> \\
         [--start-month M] --status demonstration
 
-The model is trained on every season before ``--year`` and its categories come
-from the fixed tercile reference period of the season (decision of 2026-12-22).
+The model is ``published.model`` of ``config/models.yaml``: the EOF baseline, or
+the multi-system mean of the calibrated C3S systems (proposed by Claude and
+implemented at the user's request of 2027-01-01; awaiting review). The EOF
+baseline is trained on every season before ``--year``; the C3S systems are
+calibrated on their hindcast years (``seasonal.models.multi_issue``). The
+categories come from the fixed tercile reference period of the season
+(decision of 2026-12-22).
 Cells where the cross-validated skill of the same model, target and issue is
 at or below the threshold of ``config/maps.yaml`` have no reliable forecast:
 their forecast values are withheld and they are drawn grey (decision of
@@ -58,7 +63,9 @@ from seasonal.data import mask
 from seasonal.data.chirps import open_chirps, open_preliminary
 from seasonal.data.targets import issue_parts, season_totals, target_months
 from seasonal.models import eof_baseline as eof
+from seasonal.models import multi_issue
 from seasonal.models.run_heldout import (
+    IssueTotals,
     _git_commit,
     area_cells,
     assemble,
@@ -73,7 +80,8 @@ from seasonal.outputs import rasters, tiles
 from seasonal.predictors import indices
 from seasonal.validation import run_skill
 
-MODEL = "eof_baseline"
+EOF_MODEL = "eof_baseline"
+MULTI_MODEL = multi_issue.MODEL
 SCHEMA = 1
 STATUSES = ("demonstration",)  # issued forecasts and their archive come with phase 8
 STATUS_CODES = {
@@ -129,23 +137,49 @@ def published_dir(
     return root / domain / season / issue / target
 
 
+def skill_period(model: str, maps: config.MapSettings) -> str:
+    """The period of the skill mask: the whole record of the model's hindcast.
+    For a model built on C3S that is its hindcast period (1993 to 2016)."""
+    if maps.skill_period == "all" and model == MULTI_MODEL:
+        return "hindcast_period"
+    return maps.skill_period
+
+
+def hindcast_command(
+    model: str, domain: str, season: str, target: str, start: int
+) -> str:
+    if model == MULTI_MODEL:
+        return (
+            "python -m seasonal.validation.run_combined --domain "
+            f"{domain} --season {season} --target {target} --start-month {start} --kind multi"
+        )
+    return (
+        f"python -m seasonal.validation.run_skill --domain {domain} --season {season} "
+        f"--target {target} --model {model} --start-month {start}"
+    )
+
+
 def load_skill(
     domain: str,
     season: str,
     target: str,
     start_month: int,
     maps: config.MapSettings,
+    model: str,
 ) -> tuple[xr.DataArray, dict]:
-    """The skill score grid of the model's hindcast, and where it came from."""
-    folder = run_skill.output_dir(MODEL, domain, season, target, start_month)
-    store, summary = folder / f"skill_{maps.skill_period}.zarr", folder / "skill.json"
+    """The skill score grid of the model's hindcast, and where it came from: the
+    mask of a forecast is always its own model's (methodology, Validation)."""
+    folder = run_skill.output_dir(model, domain, season, target, start_month)
+    period = skill_period(model, maps)
+    store, summary = folder / f"skill_{period}.zarr", folder / "skill.json"
     if not store.exists() or not summary.is_file():
         raise FileNotFoundError(
-            f"no hindcast skill at {folder}: run python -m seasonal.validation.run_skill "
-            f"--domain {domain} --season {season} --target {target} --model {MODEL} "
-            f"--start-month {start_month}"
+            f"no hindcast skill at {folder}: run "
+            + hindcast_command(model, domain, season, target, start_month)
         )
     info = json.loads(summary.read_text())
+    if info["model"] != model:
+        raise ValueError(f"{summary} is the skill of {info['model']}, not {model}")
     grids = xr.open_zarr(store, consolidated=False)
     # With months already measured, the mask judges only what the forecast adds
     # to them (phase 6, open question 1, answered 2026-12-30).
@@ -155,12 +189,12 @@ def load_skill(
         else maps.skill_score
     )
     score = grids[name].load()
-    period = info["periods"][maps.skill_period]
+    record = info["periods"][period]
     source = {
         "model": info["model"],
         "score": name,
-        "period": maps.skill_period,
-        "years": list(period["years"]),
+        "period": period,
+        "years": list(record["years"]),
         "greater_than": maps.skill_greater_than,
         "hindcast_created_utc": info["created_utc"],
         "hindcast_code_commit": info["code_commit"],
@@ -572,6 +606,7 @@ def update_catalog(root: Path) -> dict:
 
 
 def _base_context(
+    model: str,
     status: str,
     domain: config.Domain,
     season: config.Season,
@@ -586,7 +621,7 @@ def _base_context(
     return {
         "status": status,
         "kind": "forecast" if remaining_months else "observed",
-        "model": MODEL,
+        "model": model,
         "domain": domain.key,
         "season": season.key,
         "target": target,
@@ -622,6 +657,7 @@ def publish(
     if start_month not in season.start_months:
         raise ValueError(f"start month must be one of {season.start_months}")
     observed_months, remaining_months = issue_parts(targets[target], start_month)
+    model = config.published_model()
     maps = config.map_settings()
     root = published_root() if root is None else root
     out = published_dir(
@@ -638,14 +674,20 @@ def publish(
     flags = xr.open_zarr(mask.dry_store(season, domain), consolidated=False)
     area = mask.forecast_area(country, flags, target)
     inside_country = country["inside_country"].load()
+    codes = (
+        MULTI_SOURCES
+        if model == MULTI_MODEL
+        else data_sources(pool, definitions, predictor_config["fields"])
+    )
     context = _base_context(
+        model,
         status,
         domain,
         season,
         target,
         season_year,
         start_month,
-        data_sources(pool, definitions, predictor_config["fields"]),
+        codes,
         observed_months,
         remaining_months,
     )
@@ -669,6 +711,29 @@ def publish(
         archive_record = {**context, **archive}
         archive_record["run_seconds"] = round(time.monotonic() - started, 1)
         write_observed_archive(fields, out, archive_record)
+        update_catalog(root)
+        return meta
+
+    if model == MULTI_MODEL:
+        meta, fit_record, issue, cells = _multi_forecast(
+            domain,
+            season,
+            target,
+            season_year,
+            start_month,
+            area,
+            chirps,
+            preliminary,
+            observed_months,
+            inside_country,
+            maps,
+            context,
+            inputs,
+            out,
+        )
+        write_outline(domain, root)
+        fit_record["run_seconds"] = round(time.monotonic() - started, 1)
+        write_multi_archive(issue, cells, out, fit_record)
         update_catalog(root)
         return meta
 
@@ -701,7 +766,9 @@ def publish(
         known_mm=known,
         known_new=known_new,
     )
-    score, skill_source = load_skill(domain.key, season.key, target, start_month, maps)
+    score, skill_source = load_skill(
+        domain.key, season.key, target, start_month, maps, EOF_MODEL
+    )
     fields = build_fields(issue, cells, inside_country, score, maps.skill_greater_than)
 
     side = json.loads(sidecar.read_text())
@@ -728,6 +795,111 @@ def publish(
     write_archive(issue, cells, out, fit_record)
     update_catalog(root)
     return meta
+
+
+MULTI_SOURCES = ["chirps", "c3s"]  # data codes of the multi-system forecast
+
+
+def reference_terciles(
+    parts: IssueTotals, cells: eof.Cells, season: config.Season
+) -> tuple[np.ndarray, np.ndarray]:
+    """Tercile boundaries (2, cell) and median (cell,) of the whole target in the
+    fixed reference period (decision of 2026-12-22)."""
+    r0, r1 = season.tercile_reference_period
+    ref = parts.target.sel(year=slice(r0, r1))
+    if ref.sizes["year"] != r1 - r0 + 1:
+        raise ValueError(f"the record does not hold all of {r0}-{r1}")
+    ref_mm = cells.take(ref.transpose("year", "lat", "lon").compute()).astype(float)
+    if not np.isfinite(ref_mm).all():
+        raise ValueError("missing totals at cells of the forecast area")
+    return eof.tercile_bounds_mm(ref_mm), np.median(ref_mm, axis=0)
+
+
+def _multi_forecast(
+    domain: config.Domain,
+    season: config.Season,
+    target: str,
+    season_year: int,
+    start_month: int,
+    area: xr.DataArray,
+    chirps: xr.Dataset,
+    preliminary: xr.Dataset | None,
+    observed_months: tuple[int, ...],
+    inside_country: xr.DataArray,
+    maps: config.MapSettings,
+    context: dict,
+    inputs: dict,
+    out: Path,
+) -> tuple[dict, dict, multi_issue.MultiIssue, eof.Cells]:
+    """Write the outputs of a multi-system forecast; returns its metadata, the
+    record for the archive, the forecast and its cells."""
+    parts = issue_totals(chirps, season, target, start_month)
+    cells = area_cells(area)
+    bounds, normal = reference_terciles(parts, cells, season)
+    known_new, preliminary_months = None, ()
+    if parts.known is not None:
+        part = observed_part(chirps, observed_months, season_year, preliminary)
+        known_new = cells.take(part.total).astype(float)
+        if not np.isfinite(known_new).all():
+            raise ValueError("the observed part of the issue year is missing at a cell")
+        preliminary_months = part.preliminary_months
+    issue = multi_issue.forecast_issue(
+        domain,
+        season,
+        target,
+        season_year,
+        start_month,
+        parts,
+        cells,
+        bounds,
+        normal,
+        known_new,
+    )
+    score, skill_source = load_skill(
+        domain.key, season.key, target, start_month, maps, MULTI_MODEL
+    )
+    fields = build_fields(issue, cells, inside_country, score, maps.skill_greater_than)
+    settings = config.c3s_settings()
+    context |= {
+        "training_years": list(issue.hindcast_years),
+        "tercile_reference_period": list(issue.reference_years),
+        "systems_used": sorted(issue.systems),
+        "systems_kept": list(issue.kept),
+        "skill_mask": skill_source,
+        "preliminary_months": list(preliminary_months),
+        "created_utc": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
+        "code_commit": _git_commit(),
+        "inputs": inputs
+        | _preliminary_inputs(preliminary, season_year, preliminary_months),
+    }
+    meta = write_outputs(fields, out, maps, context)
+    fit_record = {
+        **context,
+        "keep_rpss_above": config.multi_system_settings().keep_rpss_above,
+        "pool_half_width": settings.pool_half_width,
+        "realtime_members": {
+            "draws": settings.realtime_draws,
+            "seed": settings.realtime_seed,
+        },
+        "systems": issue.records,
+    }
+    return meta, fit_record, issue, cells
+
+
+def write_multi_archive(
+    issue: multi_issue.MultiIssue, cells: eof.Cells, out: Path, fit_record: dict
+) -> None:
+    """The multi-system forecast before the skill mask, each system's calibrated
+    forecast, and everything fitted, with the system versions and hindcast
+    years (CLAUDE.md, rule 10)."""
+    archive = out / "archive"
+    if archive.exists():
+        shutil.rmtree(archive)
+    archive.mkdir(parents=True)
+    multi_issue.archive_dataset(issue, cells).to_zarr(
+        archive / "forecast.zarr", mode="w", consolidated=False
+    )
+    (archive / "fit.json").write_text(json.dumps(fit_record, indent=1))
 
 
 def _preliminary_inputs(
@@ -793,9 +965,13 @@ def summary_lines(meta: dict) -> list[str]:
     head = f"{meta['status']} {meta['issue']} {meta['target']} ({meta['kind']})"
     if meta["kind"] == "forecast":
         head += (
-            f": trained {meta['training_years']}, terciles "
-            f"{meta['tercile_reference_period']}, {meta['components_kept']} components"
+            f": {meta['model']}, trained {meta['training_years']}, terciles "
+            f"{meta['tercile_reference_period']}"
         )
+        if "components_kept" in meta:
+            head += f", {meta['components_kept']} components"
+        if "systems_kept" in meta:
+            head += f", systems kept {meta['systems_kept']} of {meta['systems_used']}"
         if meta["observed_months"]:
             head += f", months {meta['observed_months']} observed"
     else:

@@ -9,7 +9,9 @@ Committed so far:
 
 - `5b61437`: the lagged-ensemble fix and the first version of this report (CI run 53160597575, success).
 
-**Not yet committed:** the forecast SST model (`src/seasonal/predictors/forecast_sst.py`, the `eof_forecast_sst` model of `run_skill`, the `forecast_sst` pool entry and its check), its 5 tests, the decisions of 2027-01-01 in `docs/methodology.md`, and this update of the report and its figures.
+- `2720cec`: the forecast SST model and the decisions of 2027-01-01 (CI run 53187307745, 196 passed).
+
+**Not yet committed:** the second set of answers of 2027-01-01 (section 5): the published multi-system forecast and its real-time path, the coordinate box on the map, 11 tests, the methodology text, and this update.
 
 Decisions of 2026-12-30 used here, recorded in `docs/methodology.md` under Stage 2, Stage 3 and Bias correction and probability calibration:
 - **Systems:** the current system of each centre for each start month, ten in all. Rainfall comes from every system, SST from ECMWF only.
@@ -24,6 +26,8 @@ Decisions of 2027-01-01, after the first version of this report, recorded in `do
 - **Forecast SST model:** its own EOF model, with the six SST indices of the observed pool (same boxes) computed from the ECMWF forecast SST. Each index is the mean over the target's months still to come of the ensemble mean of all members, with its trend removed inside the loop. It is trained and scored on 1993 to 2016.
 - **ELR:** replaces the regression nowhere. Its hindcasts stay recorded.
 - **Published forecast:** the CCA hybrid, for every target and start month.
+
+Second set of answers, 2027-01-01: you asked me to suggest answers to the open questions and implement them. Section 5 gives each answer and why. All are my proposals, awaiting your review. The main one: **the published forecast is now the multi-system mean**, because the hybrids do not beat it. The 2026 demonstration issues on the site were republished with it.
 
 A correction to the question I put for the last decision: it said the CCA hybrid was behind the multi-system mean only for season 5 and AM 5, by at most 0.02. In fact it is behind in 8 of 13 cases: season 3 to 5, FM 1 to 3, AM 4 and AM 5. The largest gap is 0.023 (FM 1 and FM 2). The numbers are in the comparison table below.
 
@@ -45,6 +49,15 @@ A correction to the question I put for the last decision: it said the CCA hybrid
 | `tests/test_forecast_sst.py` (new, 2027-01-01) | 5 tests: the months and members of the mean, refused months and years, the boxes and sea cells, the config check, and that the held-out year's rainfall and forecast SST never reach the fit. |
 | `notebooks/phase7_skill.py` | Writes the two heatmaps and the markdown tables below. Run: `python notebooks/phase7_skill.py --domain ethiopia --season belg`. |
 | `docs/download_list.md` | Sections 6 and 7 describe the merged requests. |
+| `src/seasonal/models/calibration.py` (second set of answers, 2027-01-01) | `member_draws`: random subsets of a real-time ensemble, each the size of the smallest hindcast year, drawn without replacement. One draw of every member when the ensemble is no larger. `calibrate_realtime`: the ensemble regression fitted on every hindcast year and applied to each subset. The probabilities are the mean over the subsets; the centre is the mean of the subsets' centres. |
+| `src/seasonal/models/combine.py` (2027-01-01) | `realtime_multi_system`: the equal-weight mean of the probabilities and of the centres of the systems whose hindcast score is above the threshold. It refuses to forecast when no system is kept. |
+| `src/seasonal/models/multi_issue.py` (new, 2027-01-01) | The published multi-system forecast of one issue. For each configured system with a forecast of the season year, it reads the store and the system's regression hindcast score. It refuses a hindcast of another system version or of other months, then calibrates the real-time ensemble. The archive holds each system's calibrated forecast, slope and width, with the system version, hindcast years, members, subsets and seed. |
+| `src/seasonal/outputs/publish.py` (2027-01-01) | The published model comes from `published.model` in `models.yaml`. The multi-system branch uses the fixed 1991–2020 categories of the whole target and adds an observed part as for every model. The skill mask is always the published model's own hindcast skill, over its whole record: 1993 to 2016 for the multi-system mean. `load_skill` refuses a `skill.json` of another model. |
+| `src/seasonal/pipeline/run_monthly.py` (2027-01-01) | `run_hindcast` reruns the hindcast of the published model before each forecast target. For the multi-system mean, that is the regression hindcast of every system with a system for the start month (seconds each), then the multi-system hindcast. |
+| `config/models.yaml`, `src/seasonal/config.py` (2027-01-01) | `published.model: c3s_multi_regression`, with a check of the allowed models, and `c3s.realtime_members` (100 subsets, seed 20270101). |
+| `frontend/messages/en.json`, `frontend/src/components/map/CoordinateForm.tsx`, `MapView.tsx` (2027-01-01) | The method steps of the multi-system mean and a data-source line for C3S, with the credit its licence asks for. A keyboard way to choose a place: a latitude and longitude box beside the map, checked against the map's grid, feeding the same point query as a tap. |
+| `frontend/e2e/screenshots.spec.ts` (2027-01-01) | A new case: a place typed off the map is refused, and Addis Ababa typed and sent with Enter shows the same values as the API. `FIGURES_DIR` names the folder the screenshots go to. |
+| `tests/test_multi_issue.py` (new, 2027-01-01), `tests/test_issues.py` | 10 tests: the subsets, the same result as a held-out year for an ensemble of the hindcast size, a fixed seed, the kept systems, the records, a refused system version, a hindcast year refused as real time, the mask's model and period, and the configuration check. One leak test: no CHIRPS of the issue year or of years after the hindcast period reaches the fit. One more monthly-run test: every system, then the multi-system hindcast. |
 
 ## 2. Test results
 
@@ -69,6 +82,28 @@ After the forecast SST model was added (2027-01-01), the same three commands gav
 All checks passed!
 78 files already formatted
 ```
+
+After the second set of answers (2027-01-01), with the 2026 demonstrations being republished at the same time:
+
+```
+$ PYTHONIOENCODING=utf-8 PYTHONWARNINGS=ignore .venv/Scripts/pytest -q -p no:cacheprovider
+207 passed in 197.90s (0:03:17)
+$ .venv/Scripts/ruff check .
+All checks passed!
+$ .venv/Scripts/ruff format --check .
+80 files already formatted
+$ cd frontend && npx tsc --noEmit && npx eslint src e2e
+(no output: no errors)
+```
+
+The site check, with the three local servers running (published store on 8081, API on 8000, the built site on 3000):
+
+```
+$ FIGURES_DIR=docs/progress/figures/phase-7 PW_CHANNEL=msedge npx playwright test
+  10 passed, 2 skipped (20.1s)
+```
+
+The two skipped cases are "a forecast with preliminary rainfall says so": the 2026 issues use final CHIRPS only.
 
 The first run, with 191 tests, was with the lagged-ensemble fix in place. The machine was loaded by other projects at the time, and CI on Linux took about 37 s for the 189 tests at `a616120`.
 
@@ -263,6 +298,67 @@ What this shows:
 
 Reliability diagrams of every model, target and start month are in each `skill.json` (`periods.hindcast_period.reliability`). There are no figures of them yet (section 6).
 
+### The published multi-system forecast: the 2026 demonstrations
+
+`python -m seasonal.pipeline.run_monthly --domain ethiopia --season belg --status demonstration --all-issues --year 2026`: 15 targets published in 817.2 s, exit code 0 (`data/outputs/logs/publish_multi_2026.log`). Each forecast target first reran the regression hindcast of every system and the multi-system hindcast.
+
+| Issue | Target | Systems kept | Grey (no reliable forecast) | Below / near / above, share of the country |
+| --- | --- | --- | --- | --- |
+| 2026-01 | season | 10 | 23.0% | 0.078 / 0.298 / 0.393 |
+| 2026-01 | FM | 5 | 19.9% | 0.054 / 0.244 / 0.288 |
+| 2026-01 | AM | 5 | 28.7% | 0.183 / 0.237 / 0.293 |
+| 2026-02 | season | 10 | 21.9% | 0.099 / 0.300 / 0.381 |
+| 2026-02 | FM | 8 | 25.4% | 0.166 / 0.200 / 0.166 |
+| 2026-02 | AM | 6 | 22.6% | 0.125 / 0.238 / 0.411 |
+| 2026-03 | season | 10 | 12.6% | 0.011 / 0.193 / 0.670 |
+| 2026-03 | FM | 10 | 10.5% | 0.147 / 0.222 / 0.310 |
+| 2026-03 | AM | 8 | 19.1% | 0.074 / 0.145 / 0.591 |
+| 2026-04 | season | 10 | 8.1% | 0.005 / 0.132 / 0.782 |
+| 2026-04 | FM | observed | – | 0.000 / 0.076 / 0.709 (observed) |
+| 2026-04 | AM | 10 | 8.6% | 0.182 / 0.208 / 0.524 |
+| 2026-05 | season | 10 | 5.6% | 0.097 / 0.286 / 0.560 |
+| 2026-05 | FM | observed | – | 0.000 / 0.076 / 0.709 (observed) |
+| 2026-05 | AM | 10 | 5.1% | 0.438 / 0.288 / 0.222 |
+
+Checks:
+- The systems kept are those of the full-24-year screening above (FM 1: 5, FM 2: 8, AM 1: 5, AM 2: 6, AM 3: 8, all others 10).
+- The grey share is the multi-system hindcast's share of cells at or below 0 in the table under "Comparison". For example: season 1, 23% in both; FM 1, 293 of 1,157 cells (25%) in both.
+- The outside-the-season share (21.5% for FM) is the dry mask, as before.
+
+What the archive records, 2026-01 whole season (`data/outputs/published/ethiopia/belg/2026-01/season/archive/fit.json`):
+
+| System | Version | Hindcast years | Members hindcast | Members 2026 | Subsets × members | Screening RPSS | Kept | Median slope |
+|---|---|---|---|---|---|---|---|---|
+| ecmwf | 51 | 1993-2016 | 25 | 51 | 100 x 25 | 0.020 | yes | 1.16 |
+| meteo_france | 9 | 1993-2016 | 31 | 51 | 100 x 31 | 0.073 | yes | 1.22 |
+| ukmo | 604 | 1994-2016 | 28 | 62 | 100 x 28 | 0.037 | yes | 0.69 |
+| dwd | 22 | 1993-2016 | 30 | 50 | 100 x 30 | 0.056 | yes | 0.86 |
+| cmcc | 4 | 1993-2016 | 30 | 50 | 100 x 30 | 0.047 | yes | 0.71 |
+| ncep | 2 | 1993-2016 | 28 | 124 | 100 x 28 | 0.005 | yes | 0.68 |
+| jma | 3 | 1993-2016 | 10 | 155 | 100 x 10 | 0.055 | yes | 0.58 |
+| eccc_4 | 4 | 1993-2016 | 20 | 20 | 1 x 20 | 0.090 | yes | 0.99 |
+| eccc_5 | 5 | 1993-2016 | 20 | 20 | 1 x 20 | 0.008 | yes | 0.82 |
+| bom | 2 | 1993-2016 | 27 | 121 | 100 x 27 | 0.017 | yes | 0.94 |
+
+The skill mask of that forecast: `c3s_multi_regression`, `rpss`, period `hindcast_period`, 1993 to 2016. For the May issues it is `rpss_added`.
+
+**How much the subsets change the forecast** (question 3), 2026-01 whole season: each system's calibrated probabilities from 100 subsets, against the same fit applied to all its real-time members. Script: `C:/Users/ymersha/AppData/Local/Temp/claude/s/295500859136/scratchpad/scripts/subset_effect.py`, not part of the repository.
+
+| System | Members hindcast / 2026 | Mean abs. change in a probability | Largest | Cells whose most likely category changes |
+|---|---|---|---|---|
+| ecmwf | 25 / 51 | 0.0042 | 0.024 | 4.5% |
+| ukmo | 28 / 62 | 0.0051 | 0.030 | 2.2% |
+| ncep | 28 / 124 | 0.0023 | 0.013 | 0.9% |
+| jma | 10 / 155 | 0.0071 | 0.030 | 2.6% |
+| bom | 27 / 121 | 0.0056 | 0.031 | 5.5% |
+
+The choice matters little for this issue: at most 0.031 on a probability. The cells that change category are those near a tie between two categories.
+
+**The site** (`docs/progress/figures/phase-7/site_*.png`, desktop and phone):
+- The home page shows the May 2026 issue: "Method in brief" names the computer models, 24 past seasons (1993 to 2016) and the 1991 to 2020 reference, and the data sources list the C3S line.
+- `site_map_*_coordinates.png`: Addis Ababa typed as 9.03, 38.74 and sent with Enter. The panel shows the API's values: wetter than usual most likely (52%), 121% of normal (371 mm), skill 0.18 for the months still to come.
+- A latitude of 40 is refused with the range to type.
+
 ### The download and the stores
 
 - **Requests:** 21 requests (16 rainfall, 5 ECMWF SST), all received: `c3s: {'downloaded': 19, 'kept': 2, 'failed': 0, 'planned': 21}`.
@@ -313,6 +409,8 @@ The patterns are right, but ECMWF is 20% to 50% too dry. Calibration removes thi
 
 Checked section by section: Data, Stage 2, Stage 3, Bias correction and probability calibration, Monthly forecast updates, Validation, Workflow and Build order.
 
+Deviations 1 to 5 are now written into the methodology (second set of answers, 2027-01-01, awaiting your review). They stay listed here until you confirm them. The second set of answers added no new deviation: checked again against Stage 2, Stage 3, Stage 4, Bias correction step 7, Monthly forecast updates and Validation as they now read.
+
 1. **Stage 2: the forecast SST model follows the EOF baseline's rule for issues with an observed part.** It is fitted on the months still to come, and the measured total is added. The decision of 2027-01-01 names the months of the SST mean but not this rule; it follows from them.
 2. **Bias correction step 5: only the slope and the width are pooled, not the whole regression.**
    - Each cell keeps its own CHIRPS and ensemble means; the slope and the residual width are pooled over the 5 by 5 window.
@@ -336,27 +434,42 @@ Checked section by section: Data, Stage 2, Stage 3, Bias correction and probabil
 
 ## 5. Open questions
 
-1. **Answered 2027-01-01:** ELR replaces the regression nowhere.
-2. **Answered 2027-01-01:** the published forecast is the CCA hybrid everywhere. Given the correction at the top of this report (behind the multi-system mean in 8 cases, by up to 0.023), do you keep this choice?
-3. **Hindcast and real-time ensembles differ in size.**
-   - Calibration is fitted on hindcasts of 10 to 31 members.
-   - The real-time forecasts have up to 155 members (JMA) and 112 to 124 (NCEP).
-   - The ensemble mean of a larger ensemble is less noisy, so the fitted slope may be too low for the real-time forecast. Options:
-     - use the real-time members as they are;
-     - use a random subset the size of the hindcast;
-     - use a documented correction.
-4. **Skill deciding the map.** The grey "No reliable forecast" mask is defined per model. Is the mask of the published forecast that of whichever model is published?
-5. **The forecast SST model beats CCA in only 2 of 13 cases and the multi-system mean in none.** Should it become the statistical part of a third hybrid, or stay a recorded comparison? The methodology keeps a stage only if it beats the one before.
-6. **Deviations 1 to 5 above** are details I chose where the methodology is silent. Each needs your confirmation or a different choice.
-7. **Still open from earlier phases** (phase 6, question 9):
-   - phase 5: the home wording in `en.json`, a keyboard way to choose a place on the map, the screenshot test in CI;
-   - phase 4: Guji and the Oromia special zones, 64 against 74 ADM2 zones, approval of the ADM2 download.
-8. **Another program on your CDS account** submits an invalid `sis-agrometeorological-indicators` request about every 5 minutes. The CDS protection measures can disable an account for repeated invalid requests. It is not this project's, and I have not touched it.
+You asked me on 2027-01-01 to suggest answers to the open questions of this report and to implement them. Each answer below is my proposal, implemented at your request and **awaiting your review**. Each is recorded in `docs/methodology.md` with that mark, and under Open decisions as an unchecked item until you confirm it.
+
+1. **Answered 2027-01-01 (yours):** ELR replaces the regression nowhere.
+2. **Published forecast: the multi-system mean, not the CCA hybrid.**
+   - The CCA hybrid is behind the multi-system mean in 8 of 13 cases; its mean country RPSS is 0.082 against 0.089. The EOF hybrid is behind in all 13.
+   - The methodology keeps a stage "only if it beats the one before in cross-validation". The hybrid stage does not beat stage 2, so I propose not to keep it.
+   - Choosing the hybrid only for the five cases where it wins (season 1 and 2, AM 1 to 3) would pick models on gaps of 0.003 to 0.021 in 24 years, so I did not propose that.
+   - Done: `published.model: c3s_multi_regression`, the real-time path (section 1), and the 2026 demonstrations republished (section 3). Both hybrids stay as recorded comparisons.
+   - This reverses your decision of this morning, which rested on my wrong option text. If you keep the CCA hybrid, it needs a real-time path of its own (a real-time CCA forecast and the weights); that path is not built.
+3. **Real-time ensembles larger than the hindcast: subsets of the hindcast size.**
+   - Each subset takes as many members as the smallest hindcast year, drawn without replacement. Each is calibrated with the fit of all hindcast years, and the probabilities are averaged over 100 subsets with a fixed, recorded seed.
+   - Why: the slope and width were fitted on ensemble means of 10 to 31 members. Each subset is then exactly what the hindcast scored, and averaging 100 of them still uses every member.
+   - Using all members as they are would give a slightly damped, too-wide forecast. A documented correction needs a noise model of its own.
+4. **Skill mask: the published model's own.** The mask is the multi-system mean's leave-one-year-out RPSS over its whole hindcast, 1993 to 2016, and `rpss_added` for an issue with an observed part. This follows "of the same model, target and issue" in the methodology. `publish.load_skill` refuses a `skill.json` of another model.
+5. **Forecast SST model: a recorded comparison only.** It is behind CCA in 11 of 13 cases and behind the multi-system mean in all 13, so a third hybrid would not pass the stage rule. Nothing runs it in the monthly run.
+6. **Deviations 1 to 5: keep each as it is.** Each is now written into the methodology where it belongs (Stage 2, Bias correction steps 1, 4 and 5, Monthly forecast updates). They are no longer deviations, once you confirm them.
+7. **Still open from earlier phases:**
+   - *Home wording in `en.json`:* only you can check it. Changed now: the method steps of the new model (three steps, 70 words, against 75 for the EOF baseline; both are over the "about 60 words" of CLAUDE.md), the C3S data line and the map hint.
+   - *Keyboard way to choose a place:* **added now.** A latitude and longitude box sits beside the map (section 1). A place-name search would need a gazetteer, a new data source, so I did not add one.
+   - *Screenshot test in CI:* keep it a local check until phase 8. The scheduled run of phase 8 publishes a forecast, so the test can then run there with no sample-publishing step of its own. Nothing changed.
+   - *Guji and the Oromia special zones:* keep them out of the south and southeast. The methodology names Borena and the nine Somali-region zones only. Nothing changed.
+   - *64 against 74 ADM2 zones:* keep the file. Every zone the regimes name is present, so the count does not change any result. Nothing changed.
+   - *Approval of the ADM2 download:* only you can give it.
+8. **The invalid `sis-agrometeorological-indicators` requests on your CDS account:** suggested answer: check which of your other projects submits them, and stop it there. The CDS can disable an account for repeated invalid requests. I have not touched it.
+
+New questions:
+
+9. **The 2027 issues** need the 2027 real-time C3S forecasts: rainfall from the ten systems for the January to May starts, which C3S releases on the 6th (ECMWF) and the 10th (the others) of each month. This is a new download list for your approval. It belongs with the scheduled run of phase 8.
+10. **JMA's January 2026 ensemble has 155 members against 10 in the hindcast**, so each of its subsets uses 10 of 155. If JMA's real-time members are started over a longer lag than its hindcast members, a random subset mixes lags the hindcast never had. I have not checked the start dates of the members.
 
 ## 6. Not done
 
 - **ERA5 for December 2026:** the download is not approved, so the 2027 January issue cannot yet be run with ERA5 predictors.
 - **Skill maps and reliability figures** for the C3S, multi-system and hybrid hindcasts. The numbers are in each `skill.json` and `skill_hindcast_period.zarr`. Only the two heatmaps above were drawn.
-- **Publishing the CCA hybrid** for 2026 or for the site. The real-time path does not exist yet: calibrating the real-time C3S forecasts, the multi-system mean and the hybrid of one issue. The site still shows the EOF baseline. Open question 3 (ensemble size) bears on it.
+- **Real-time hybrids:** the published forecast is now the multi-system mean, and its real-time path is built. There is none for either hybrid (section 5, question 2).
+- **The 2027 issues:** the 2027 real-time C3S forecasts are not downloaded (section 5, question 9).
+- **The map's "Your location" line** on the home page still says "Tap any place on the map to read its values". It does not mention the new coordinate box.
 - **Stage 4 (the U-Net and other machine learning):** optional, and not started.
-- **Commit:** the forecast SST model, its tests, the methodology decisions and this update are not yet committed.
+- **Commit:** the second set of answers is not yet committed. The hindcasts and the 2026 demonstrations were run on uncommitted code, and their records say "2720cec… (uncommitted changes)". The next monthly run after a commit records the new commit.

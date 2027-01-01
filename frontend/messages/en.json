@@ -81,6 +81,7 @@
     "chirps": "CHIRPS: observed rainfall since 1981.",
     "ersst": "NOAA ERSST: observed ocean surface temperatures.",
     "era5": "ERA5: observed winds and air pressure.",
+    "c3s": "Computer model forecasts: generated using Copernicus Climate Change Service information.",
     "boundary": "Border: geoBoundaries, under the Open Database License."
   },
   "method": {
@@ -89,6 +90,11 @@
       "step1": "We learn from the past. The rainfall of {count} seasons, {first} to {last}, is compared with ocean temperatures, winds and air pressure in the month before each forecast.",
       "step2": "We turn the patterns found into the chance of a drier, a normal or a wetter season than in {refFirst} to {refLast}.",
       "step3": "We test the forecast on past years it did not see, and grey out the places where it did no better than the usual rainfall."
+    },
+    "c3s_multi_regression": {
+      "step1": "We use seasonal forecasts from up to ten computer models run by weather centres around the world.",
+      "step2": "Each model is corrected against the rainfall of {count} past seasons, {first} to {last}. We keep the models that did better than the usual rainfall.",
+      "step3": "We average their chances of a season drier, normal or wetter than in {refFirst} to {refLast}. Grey places are where this did no better than the usual rainfall."
     },
     "link": "Read the full method"
   },
@@ -128,7 +134,14 @@
     "notConfigured": "The map files are not configured for this site.",
     "description": "Map of {layer} for {country}. Over {forecast} of the country there is a forecast; over {noForecast} there is no reliable forecast.",
     "attribution": "Border: geoBoundaries (ODbL)",
-    "tapHint": "Tap or click a place to read its values.",
+    "tapHint": "Tap or click a place to read its values, or type its coordinates.",
+    "coordinates": {
+      "heading": "Choose a place by its coordinates",
+      "latitude": "Latitude (°N)",
+      "longitude": "Longitude (°E)",
+      "show": "Show its values",
+      "outside": "Type a latitude from {south} to {north} and a longitude from {west} to {east}."
+    },
     "back": "Back to the outlook",
     "targetObserved": "{target} (already measured)",
     "descriptionObserved": "Map of the rainfall that fell in {country}, as a share of normal."

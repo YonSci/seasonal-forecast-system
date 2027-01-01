@@ -391,6 +391,8 @@ class C3sSettings:
     sst_systems: tuple[str, ...]
     systems: dict[str, C3sSystem]
     pool_half_width: int
+    realtime_draws: int  # random member subsets of a real-time ensemble
+    realtime_seed: int
 
 
 def c3s_settings(config_dir: Path | None = None) -> C3sSettings:
@@ -416,11 +418,15 @@ def c3s_settings(config_dir: Path | None = None) -> C3sSettings:
             sst_systems=tuple(str(v) for v in m["sst_systems"]),
             systems=systems,
             pool_half_width=int(m["pool_half_width"]),
+            realtime_draws=int(m["realtime_members"]["draws"]),
+            realtime_seed=int(m["realtime_members"]["seed"]),
         )
     except (KeyError, TypeError, ValueError, AttributeError) as e:
         raise ConfigError(f"models.yaml c3s is incomplete or invalid: {e!r}") from e
     if s.pool_half_width < 0:
         raise ConfigError("models.yaml c3s.pool_half_width must be 0 or more.")
+    if s.realtime_draws < 1:
+        raise ConfigError("models.yaml c3s.realtime_members.draws must be 1 or more.")
     unknown = set(s.sst_systems) - set(s.systems)
     if unknown:
         raise ConfigError(
@@ -474,6 +480,22 @@ def hybrid_settings(config_dir: Path | None = None) -> HybridSettings:
             "models.yaml hybrid: statistical from eof_baseline, cca; equal_within >= 0."
         )
     return s
+
+
+# Models the site can publish: the EOF baseline, and the multi-system mean of
+# the calibrated C3S systems (proposed 2027-01-01; awaiting review).
+PUBLISHED_MODELS = ("eof_baseline", "c3s_multi_regression")
+
+
+def published_model(config_dir: Path | None = None) -> str:
+    """models.yaml published.model: the model of every published forecast."""
+    m = _read_yaml("models.yaml", config_dir).get("published") or {}
+    model = m.get("model")
+    if model not in PUBLISHED_MODELS:
+        raise ConfigError(
+            f"models.yaml published.model must be one of {PUBLISHED_MODELS}, not {model!r}."
+        )
+    return str(model)
 
 
 SKILL_SCORES = ("rpss", "rmsess", "acc")

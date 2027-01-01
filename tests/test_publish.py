@@ -164,7 +164,7 @@ def test_outputs_metadata_points_and_catalog(tmp_path):
     out = publish.published_dir(root, "dom", "test", "2004-01", "season")
     context = {
         "status": "demonstration",
-        "model": publish.MODEL,
+        "model": publish.EOF_MODEL,
         "domain": "dom",
         "season": "test",
         "target": "season",
@@ -220,7 +220,7 @@ def test_outputs_metadata_points_and_catalog(tmp_path):
             "start_month": 1,
             "status": "demonstration",
             "kind": "forecast",
-            "model": publish.MODEL,
+            "model": publish.EOF_MODEL,
             "path": "dom/test/2004-01/season",
         }
     ]
@@ -249,7 +249,9 @@ def test_archive_keeps_the_forecast_before_the_skill_mask(tmp_path):
 def test_missing_skill_names_the_command_to_run(tmp_path, monkeypatch):
     monkeypatch.setenv(config.DATA_DIR_VAR, str(tmp_path))
     with pytest.raises(FileNotFoundError, match="seasonal.validation.run_skill"):
-        publish.load_skill("dom", "test", "season", 1, config.map_settings())
+        publish.load_skill(
+            "dom", "test", "season", 1, config.map_settings(), publish.EOF_MODEL
+        )
 
 
 def _ring_area(ring: list) -> float:
@@ -326,7 +328,7 @@ def test_outline_is_the_country_mask_border_rounded(tmp_path):
                 "season_year": 2004,
                 "start_month": 1,
                 "status": "demonstration",
-                "model": publish.MODEL,
+                "model": publish.EOF_MODEL,
             }
         )
     )

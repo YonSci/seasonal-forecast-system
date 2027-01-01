@@ -1,7 +1,8 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import path from "node:path";
 
-const FIGURES = path.resolve(__dirname, "../../docs/progress/figures/phase-6");
+// FIGURES_DIR names the phase report's folder; phase 6's by default.
+const FIGURES = path.resolve(__dirname, "../..", process.env.FIGURES_DIR ?? "docs/progress/figures/phase-6");
 const HOME = "/en/ethiopia/belg/";
 const MAP = "/en/ethiopia/belg/map/";
 const API = (process.env.API_URL ?? "http://localhost:8000").replace(/\/$/, "");
@@ -137,6 +138,35 @@ test("map page: a part of the season already measured", async ({ page, request }
   await expect(panel).toContainText("Rainfall that fell");
   await mapIdle(page);
   await mapShot(page, `site_map_${info.project.name}_observed_${observed!.target}`, true);
+  expect(errors).toEqual([]);
+});
+
+test("map page: a place chosen by its coordinates, with the keyboard", async ({ page, request }, info) => {
+  const errors = watchErrors(page);
+  const season = (await latest(request)).find((e) => e.target === "season")!;
+  const addis = await addisFromApi(request, season);
+  await setTheme(page, "light");
+  await page.goto(MAP);
+  await mapIdle(page);
+  const form = page.getByRole("form", { name: "Choose a place by its coordinates" });
+  // a place off the map is refused, with the range to type
+  await form.getByLabel("Latitude (°N)").fill("40");
+  await form.getByLabel("Longitude (°E)").fill(String(ADDIS.lon));
+  await form.getByLabel("Longitude (°E)").press("Enter");
+  await expect(form.getByRole("alert")).toContainText("Type a latitude from");
+  await expect(page.getByRole("region", { name: /^At / })).toHaveCount(0);
+  // Addis Ababa, typed and sent with Enter: the same values as a tap
+  await form.getByLabel("Latitude (°N)").fill(String(ADDIS.lat));
+  await form.getByLabel("Longitude (°E)").press("Enter");
+  const panel = page.getByRole("region", { name: /^At / });
+  if (addis.status === "forecast") {
+    await expect(panel).toContainText(`Most likely: ${WORDS[addis.most_likely!]}`, { timeout: 30_000 });
+  } else {
+    await expect(panel).toContainText("No reliable forecast", { timeout: 30_000 });
+  }
+  await expect(form.getByRole("alert")).toHaveCount(0);
+  await mapIdle(page);
+  await mapShot(page, `site_map_${info.project.name}_coordinates`, true);
   expect(errors).toEqual([]);
 });
 
