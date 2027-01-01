@@ -3,11 +3,17 @@
 Run as::
 
     python -m seasonal.validation.run_skill --domain <key> --season <key> \\
-        --target <season|sub-season key> --model eof_baseline|cca \\
+        --target <season|sub-season key> --model eof_baseline|cca|eof_forecast_sst \\
         [--start-month M] [--workers N]
 
 Every season of the record, from the season's ``record_start_year`` to the last
-complete one, is held out in turn and forecast from all the others. Writes,
+complete one, is held out in turn and forecast from all the others.
+
+``eof_forecast_sst`` is the EOF baseline with the pool's ``forecast_sst``
+predictor set: the SST indices of a C3S system's forecast for the target's
+months still to come (``seasonal.predictors.forecast_sst``). Its record is the
+system's hindcast years inside the season's ``hindcast_period`` only, as it is
+trained on the hindcast (decisions of 2027-01-01). Writes,
 under ``<SEASONAL_DATA_DIR>/outputs/hindcast/<model>/<domain>/<season>/<target>/start<MM>/``:
 
 - ``hindcast.zarr``: (year, lat, lon) forecasts beside the observed totals;
@@ -33,23 +39,27 @@ import xarray as xr
 
 from seasonal import config
 from seasonal.data import mask
+from seasonal.data.c3s import open_c3s
 from seasonal.data.chirps import open_chirps
 from seasonal.data.ersst import open_ersst
 from seasonal.data.targets import target_months
 from seasonal.models import cca
 from seasonal.models import eof_baseline as eof
 from seasonal.models.run_heldout import (
+    IssueTotals,
     _git_commit,
+    area_cells,
     assemble,
     check_has_forecast_part,
     issue_totals,
     known_cells,
     predictor_month,
 )
-from seasonal.predictors import indices
+from seasonal.predictors import forecast_sst, indices
 from seasonal.validation import hindcast, skill
 
-MODELS = ("eof_baseline", "cca")
+MODELS = ("eof_baseline", "cca", "eof_forecast_sst")
+EOF_MODELS = ("eof_baseline", "eof_forecast_sst")
 ACC_ALPHA = 0.05  # one-sided significance level for the count of cells
 
 
@@ -66,6 +76,62 @@ def output_dir(
         / target
         / f"start{start_month:02d}"
     )
+
+
+def forecast_sst_inputs(
+    pool: dict,
+    season: config.Season,
+    parts: IssueTotals,
+    area: xr.DataArray,
+    start_month: int,
+) -> tuple:
+    """Inputs of ``eof_forecast_sst``: the issue totals cut to the forecast's
+    hindcast years in the season's hindcast period, the predictor names, years,
+    cells, totals (year, cell) in mm, the forecast SST indices (year, predictor)
+    and the record of the source (CLAUDE.md, rule 10)."""
+    fsst = pool.get("forecast_sst")
+    if not fsst:
+        raise SystemExit("the predictor pool has no forecast_sst set")
+    names = list(fsst["predictors"])
+    store = open_c3s(fsst["system"], "sst", start_month)
+    lo, hi = season.hindcast_period
+    offered = {int(y) for y in store["year"].values}
+    years = np.array(
+        [
+            int(y)
+            for y in parts.forecast["year"].values
+            if lo <= y <= hi and y in offered
+        ]
+    )
+    if len(years) < 10:
+        raise SystemExit(f"only {len(years)} forecast SST years in {lo} to {hi}")
+    cut = {"year": years}
+    parts = IssueTotals(
+        parts.target.sel(cut),
+        parts.forecast.sel(cut),
+        None if parts.known is None else parts.known.sel(cut),
+        parts.observed_months,
+        parts.remaining_months,
+    )
+    cells = area_cells(area)
+    mm = cells.take(parts.forecast.transpose("year", "lat", "lon").compute())
+    if not np.isfinite(mm).all():
+        raise ValueError("missing totals at cells of the forecast area")
+    definitions = config.predictor_settings()["predictors"]
+    x = forecast_sst.forecast_indices(
+        store["sst"], definitions, names, parts.remaining_months, years
+    )
+    members = json.loads(store.attrs.get("members_by_year", "{}"))
+    source = {
+        "system_key": fsst["system"],
+        "originating_centre": store.attrs.get("originating_centre"),
+        "system": store.attrs.get("system"),
+        "hindcast_years": [int(years[0]), int(years[-1])],
+        "months": list(parts.remaining_months),
+        "members_by_year": {str(y): members.get(str(y)) for y in years},
+        "catalogue": store.attrs.get("catalogue"),
+    }
+    return parts, names, years, cells, mm, x, source
 
 
 def one_sided_p(acc: xr.DataArray, p_two_sided: xr.DataArray) -> xr.DataArray:
@@ -185,15 +251,21 @@ def main(argv: list[str] | None = None) -> None:
     country = xr.open_zarr(mask.country_store(domain), consolidated=False)
     flags = xr.open_zarr(mask.dry_store(season, domain), consolidated=False)
     area = mask.forecast_area(country, flags, args.target)
-    parquet, _ = indices.output_paths()
-    names = list(pool["predictors"])
-    years, cells, mm, x = assemble(
-        parts.forecast, area, pl.read_parquet(parquet), names, start_month, lag
-    )
+    source = None
+    if args.model == "eof_forecast_sst":
+        parts, names, years, cells, mm, x, source = forecast_sst_inputs(
+            pool, season, parts, area, start_month
+        )
+    else:
+        parquet, _ = indices.output_paths()
+        names = list(pool["predictors"])
+        years, cells, mm, x = assemble(
+            parts.forecast, area, pl.read_parquet(parquet), names, start_month, lag
+        )
     known = known_cells(parts, cells)
     target_mm = mm if known is None else known + mm  # what the hindcast is scored on
 
-    if args.model == "eof_baseline":
+    if args.model in EOF_MODELS:
         definitions = config.predictor_settings()["predictors"]
         detrend = np.array([definitions[n].get("detrend") == "linear" for n in names])
         settings = config.eof_settings()
@@ -285,7 +357,8 @@ def main(argv: list[str] | None = None) -> None:
         "start_month": start_month,
         "observed_months": list(parts.observed_months),
         "forecast_months": list(parts.remaining_months),
-        "predictors": names if args.model == "eof_baseline" else "ERSST field",
+        "predictors": names if args.model in EOF_MODELS else "ERSST field",
+        **({} if source is None else {"forecast_sst": source}),
         "settings": repr(settings),
         "periods": {},
         "per_year": {str(y): results[int(y)]["info"] for y in years},
@@ -295,7 +368,7 @@ def main(argv: list[str] | None = None) -> None:
         grid.to_zarr(out / f"skill_{name}.zarr", mode="w", consolidated=False)
         record["periods"][name] = summary
 
-    if args.model == "eof_baseline":
+    if args.model in EOF_MODELS:
         sel = np.array(
             [results[int(y)]["info"]["selected"] for y in years]
         )  # (year, mode, predictor)

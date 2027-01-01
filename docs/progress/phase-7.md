@@ -7,7 +7,9 @@ Committed so far:
 - `6a7fdbb`: the multi-system mean, the hybrid and the screening rule (CI 185 passed);
 - `a616120`: the merged download (CI run 53004083123, 189 passed).
 
-**Not yet committed:** the fix for lagged ensembles in `src/seasonal/data/c3s.py`, its two tests, the `--domain`/`--season` options of `notebooks/phase7_skill.py`, this report and its figures.
+- `5b61437`: the lagged-ensemble fix and the first version of this report (CI run 53160597575, success).
+
+**Not yet committed:** the forecast SST model (`src/seasonal/predictors/forecast_sst.py`, the `eof_forecast_sst` model of `run_skill`, the `forecast_sst` pool entry and its check), its 5 tests, the decisions of 2027-01-01 in `docs/methodology.md`, and this update of the report and its figures.
 
 Decisions of 2026-12-30 used here, recorded in `docs/methodology.md` under Stage 2, Stage 3 and Bias correction and probability calibration:
 - **Systems:** the current system of each centre for each start month, ten in all. Rainfall comes from every system, SST from ECMWF only.
@@ -18,6 +20,13 @@ Decisions of 2026-12-30 used here, recorded in `docs/methodology.md` under Stage
 
 Decision of 2026-12-31 (the user's): the C3S download is packed into 21 merged requests instead of 110 (`docs/download_list.md`, sections 6 and 7).
 
+Decisions of 2027-01-01, after the first version of this report, recorded in `docs/methodology.md` (Stage 2, Stage 3, Bias correction step 4, Open decisions):
+- **Forecast SST model:** its own EOF model, with the six SST indices of the observed pool (same boxes) computed from the ECMWF forecast SST. Each index is the mean over the target's months still to come of the ensemble mean of all members, with its trend removed inside the loop. It is trained and scored on 1993 to 2016.
+- **ELR:** replaces the regression nowhere. Its hindcasts stay recorded.
+- **Published forecast:** the CCA hybrid, for every target and start month.
+
+A correction to the question I put for the last decision: it said the CCA hybrid was behind the multi-system mean only for season 5 and AM 5, by at most 0.02. In fact it is behind in 8 of 13 cases: season 3 to 5, FM 1 to 3, AM 4 and AM 5. The largest gap is 0.023 (FM 1 and FM 2). The numbers are in the comparison table below.
+
 ## 1. What was built
 
 | File | What it does |
@@ -26,10 +35,14 @@ Decision of 2026-12-31 (the user's): the C3S download is packed into 21 merged r
 | `src/seasonal/data/c3s.py` | Reads each GRIB file once with cfgrib and writes one Zarr store per system, variable and start month. Stores are (year, member, lead, lat, lon), rainfall in mm per month on the 0.25° grid, lazily chunked by year. Files are found through their receipts, and each receipt's size and SHA-256 are checked. **Uncommitted fix:** lagged ensembles are read by their nominal start (`indexingDate`). A new `check_members` stops the ingest when the stored members per year differ from what the download counted. |
 | `src/seasonal/models/calibration.py` | **Ensemble regression:** square-root CHIRPS on the ensemble mean of the square-root members. Each cell has its own means; the slope and the residual width are pooled over the 5 by 5 window. **Extended logistic regression (ELR):** P(z ≤ q) = logistic(a + b·x + c·q), pooled over the same window, fitted on seven thresholds. Both are solved for all cells at once in NumPy (vectorised IRLS for ELR, in chunks of 200 cells). |
 | `src/seasonal/validation/run_c3s.py` | Leave-one-year-out hindcast of one system, target and start month, with the method `raw`, `regression` or `elr`. It writes the same `skill.json` and skill maps as `run_skill`. The system version, the hindcast years, the members per year and the source receipts are recorded next to the fitted results (CLAUDE.md rule 10). |
+| `src/seasonal/predictors/forecast_sst.py` (new, 2027-01-01) | `months_mean`: the mean of a C3S SST store over the target's months still to come, of the ensemble mean of the members present (members padded as empty are left out), on signed longitudes. `forecast_indices`: the SST predictors of the pool from that field, with the same boxes, weights and sea-cell rule as the observed indices. |
+| `src/seasonal/validation/run_skill.py` (2027-01-01) | New model `eof_forecast_sst`: the EOF baseline with the pool's `forecast_sst` set. Its record is the ECMWF hindcast years in 1993 to 2016. The system version, years, months and members per year go into `skill.json` under `forecast_sst`. |
+| `config/predictors.yaml`, `src/seasonal/config.py` (2027-01-01) | `pools.<season>.<country>.forecast_sst`: the system and the predictors. The config check refuses a set that names anything but SST predictors. |
 | `src/seasonal/models/combine.py` | The screening for each held-out year from the other years' country RPSS. The equal-weight multi-system mean. The hybrid weights from the other years' 5 by 5 window RPSS (`rpss_added` where part of the target is already measured). |
 | `src/seasonal/validation/run_combined.py` | Builds and scores `c3s_multi_regression`, `hybrid_eof_baseline` and `hybrid_cca` from the stored hindcasts. The statistical part's probabilities are recomputed against the tercile boundaries of the C3S folds, so both parts forecast the same categories. |
 | `src/seasonal/config.py`, `config/models.yaml` | `c3s.systems` (ten systems with the catalogue date), `pool_half_width: 2`, `multi_system` and `hybrid` settings. |
 | `tests/test_c3s.py`, `tests/test_calibration.py`, `tests/test_combine.py`, `tests/test_issues.py` | 12 C3S tests (2 new for the lagged fix), plus calibration and combine tests. These include held-out-year leak tests for the regression, ELR, the screening and the hybrid weights. |
+| `tests/test_forecast_sst.py` (new, 2027-01-01) | 5 tests: the months and members of the mean, refused months and years, the boxes and sea cells, the config check, and that the held-out year's rainfall and forecast SST never reach the fit. |
 | `notebooks/phase7_skill.py` | Writes the two heatmaps and the markdown tables below. Run: `python notebooks/phase7_skill.py --domain ethiopia --season belg`. |
 | `docs/download_list.md` | Sections 6 and 7 describe the merged requests. |
 
@@ -49,7 +62,15 @@ $ .venv/Scripts/ruff format --check .
 74 files already formatted
 ```
 
-These ran locally, with the lagged-ensemble fix in place. The machine was loaded by other projects at the time, and CI on Linux took about 37 s for the 189 tests at `a616120`.
+After the forecast SST model was added (2027-01-01), the same three commands gave:
+
+```
+196 passed in 128.32s (0:02:08)
+All checks passed!
+78 files already formatted
+```
+
+The first run, with 191 tests, was with the lagged-ensemble fix in place. The machine was loaded by other projects at the time, and CI on Linux took about 37 s for the 189 tests at `a616120`.
 
 The computation itself is `bash data/outputs/logs/phase7_run.sh > data/outputs/logs/phase7_run.log`:
 
@@ -136,6 +157,51 @@ Why:
 - The RPSS is hardly affected: 0.022 raw, 0.020 regression.
 - So the calibrated ACC in the table below is biased low when the signal is weak. The RPSS is the score that decides screening and weights.
 
+### ECMWF forecast SST model
+
+Forecast indices against the observed ERSST means of the same months, 1993 to 2016, correlation r:
+
+| Start | Months | Niño 3.4 | W Pacific gradient | W Indian Ocean | IOD | C Indian Ocean | Mediterranean |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| January | Feb–May | 0.95 | 0.91 | 0.93 | 0.07 | 0.91 | 0.82 |
+| March | Mar–May | 0.95 | 0.95 | 0.92 | 0.55 | 0.94 | 0.69 |
+| May | May | 0.97 | 0.95 | 0.85 | 0.58 | 0.90 | 0.76 |
+
+The forecast follows the observed SST closely, except the Indian Ocean Dipole from January (r = 0.07).
+
+Mean biases are small:
+
+| Start | Range of the mean bias |
+| --- | --- |
+| January | −0.69 to +0.39 °C |
+| May | −0.22 to +0.27 °C |
+
+Country RPSS of the forecast SST model, with its two rainfall regimes (the country row is also in the comparison table below):
+
+| | season 1 | season 2 | season 3 | season 4 | season 5 | FM 1 | FM 2 | FM 3 | AM 1 | AM 2 | AM 3 | AM 4 | AM 5 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Country | 0.034 | 0.044 | -0.005 | 0.017 | -0.029 | -0.108 | -0.038 | -0.004 | -0.020 | 0.018 | 0.014 | 0.011 | -0.030 |
+| South and southeast | 0.093 | 0.154 | 0.078 | 0.154 | 0.067 | -0.150 | -0.107 | -0.097 | 0.036 | 0.141 | 0.112 | 0.154 | 0.055 |
+| Northeast | 0.027 | -0.015 | -0.036 | -0.152 | -0.182 | -0.150 | -0.088 | -0.098 | -0.129 | -0.082 | -0.040 | -0.140 | -0.115 |
+| Cells below 0 | 43% | 44% | 55% | 57% | 60% | 90% | 60% | 47% | 60% | 54% | 49% | 54% | 61% |
+
+How it compares with the other models over the 13 cases:
+
+| Other model | Cases where the forecast SST model is ahead |
+| --- | --- |
+| EOF baseline | 8 |
+| CCA | 2 |
+| C3S multi-system mean | 0 |
+| CCA hybrid | 0 |
+
+Where the skill is:
+- It has skill in the south and southeast for the whole season and for April to May, where the western Pacific gradient is the main predictor.
+- It has none for February to March, and none in the northeast except the whole season from January.
+
+In the whole season from January, the lasso picks the western Pacific gradient for the first pattern in 23 of 24 folds, and keeps 4 components in all 24.
+
+The run is `data/outputs/logs/phase7_fsst.log`: 13 runs, all exit code 0. 12 cases took 85 to 262 s each, with 4 workers; season 1 was read from the cache of the first trial run (4 s). AM 2 took 8,803 s. I did not find the cause: its result looks ordinary, and the machine was shared with other projects at the time.
+
 ### Comparison: statistical, dynamical and hybrid
 
 ![comparison](figures/phase-7/comparison_rpss.png)
@@ -146,6 +212,7 @@ Why:
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | EOF baseline | 0.023 | 0.030 | -0.038 | -0.028 | 0.017 | -0.025 | 0.012 | -0.076 | -0.013 | -0.028 | -0.001 | -0.029 | 0.010 |
 | CCA | 0.046 | 0.058 | 0.038 | 0.021 | 0.023 | -0.027 | -0.030 | -0.091 | 0.027 | 0.013 | 0.045 | 0.017 | 0.017 |
+| EOF, forecast SST | 0.034 | 0.044 | -0.005 | 0.017 | -0.029 | -0.108 | -0.038 | -0.004 | -0.020 | 0.018 | 0.014 | 0.011 | -0.030 |
 | C3S multi-system | 0.078 | 0.070 | 0.095 | 0.096 | 0.176 | 0.072 | 0.039 | 0.121 | 0.034 | 0.055 | 0.065 | 0.095 | 0.162 |
 | Hybrid, EOF | 0.070 | 0.065 | 0.091 | 0.089 | 0.157 | 0.039 | 0.030 | 0.108 | 0.027 | 0.046 | 0.056 | 0.081 | 0.143 |
 | Hybrid, CCA | 0.081 | 0.086 | 0.081 | 0.077 | 0.157 | 0.049 | 0.016 | 0.109 | 0.055 | 0.060 | 0.072 | 0.075 | 0.147 |
@@ -246,9 +313,7 @@ The patterns are right, but ECMWF is 20% to 50% too dry. Calibration removes thi
 
 Checked section by section: Data, Stage 2, Stage 3, Bias correction and probability calibration, Monthly forecast updates, Validation, Workflow and Build order.
 
-1. **Stage 2 and Workflow step 5: the ECMWF forecast SST predictor set is not built.**
-   - The SST is downloaded and stored, but no predictor set uses it.
-   - The comparison above therefore has no "statistical model with forecast SST" row.
+1. **Stage 2: the forecast SST model follows the EOF baseline's rule for issues with an observed part.** It is fitted on the months still to come, and the measured total is added. The decision of 2027-01-01 names the months of the SST mean but not this rule; it follows from them.
 2. **Bias correction step 5: only the slope and the width are pooled, not the whole regression.**
    - Each cell keeps its own CHIRPS and ensemble means; the slope and the residual width are pooled over the 5 by 5 window.
    - Pooling the means too would put a neighbour's climate into each cell. The methodology says "pool neighbouring grid cells into one regression" without saying which terms.
@@ -271,17 +336,8 @@ Checked section by section: Data, Stage 2, Stage 3, Bias correction and probabil
 
 ## 5. Open questions
 
-1. **Where ELR replaces regression** (methodology, Open decisions).
-   - On these results ELR is slightly worse on average: 24 of 130 country wins, median −0.005.
-   - It is ahead in 43 of 130 pairs in the south and southeast.
-   - My suggestion is to keep regression everywhere and drop ELR from the published path. This is your decision.
-2. **Which statistical part the published hybrid uses, and the rule** (methodology, Open decisions).
-   - The CCA hybrid beats the EOF hybrid in 8 of 13 cases.
-   - Neither hybrid beats the multi-system mean in more than 5 of 13.
-   - Three possible rules:
-     - (a) the CCA hybrid everywhere;
-     - (b) per target and start month, whichever of the CCA hybrid and the multi-system mean has the higher RPSS (the multi-system mean in 8 cases);
-     - (c) the multi-system mean alone.
+1. **Answered 2027-01-01:** ELR replaces the regression nowhere.
+2. **Answered 2027-01-01:** the published forecast is the CCA hybrid everywhere. Given the correction at the top of this report (behind the multi-system mean in 8 cases, by up to 0.023), do you keep this choice?
 3. **Hindcast and real-time ensembles differ in size.**
    - Calibration is fitted on hindcasts of 10 to 31 members.
    - The real-time forecasts have up to 155 members (JMA) and 112 to 124 (NCEP).
@@ -290,8 +346,8 @@ Checked section by section: Data, Stage 2, Stage 3, Bias correction and probabil
      - use a random subset the size of the hindcast;
      - use a documented correction.
 4. **Skill deciding the map.** The grey "No reliable forecast" mask is defined per model. Is the mask of the published forecast that of whichever model is published?
-5. **ECMWF forecast SST predictor set:** build it now, as the rest of stage 2, or after the hybrid choice is made?
-6. **Deviations 2 to 5 above** are details I chose where the methodology is silent. Each needs your confirmation or a different choice.
+5. **The forecast SST model beats CCA in only 2 of 13 cases and the multi-system mean in none.** Should it become the statistical part of a third hybrid, or stay a recorded comparison? The methodology keeps a stage only if it beats the one before.
+6. **Deviations 1 to 5 above** are details I chose where the methodology is silent. Each needs your confirmation or a different choice.
 7. **Still open from earlier phases** (phase 6, question 9):
    - phase 5: the home wording in `en.json`, a keyboard way to choose a place on the map, the screenshot test in CI;
    - phase 4: Guji and the Oromia special zones, 64 against 74 ADM2 zones, approval of the ADM2 download.
@@ -299,9 +355,8 @@ Checked section by section: Data, Stage 2, Stage 3, Bias correction and probabil
 
 ## 6. Not done
 
-- **ECMWF forecast SST as a second predictor set** (Stage 2, Workflow step 5). The SST stores exist; no predictor or model uses them.
 - **ERA5 for December 2026:** the download is not approved, so the 2027 January issue cannot yet be run with ERA5 predictors.
 - **Skill maps and reliability figures** for the C3S, multi-system and hybrid hindcasts. The numbers are in each `skill.json` and `skill_hindcast_period.zarr`. Only the two heatmaps above were drawn.
-- **Publishing a C3S or hybrid forecast** for 2026 or for the site: this waits for open questions 1 and 2.
+- **Publishing the CCA hybrid** for 2026 or for the site. The real-time path does not exist yet: calibrating the real-time C3S forecasts, the multi-system mean and the hybrid of one issue. The site still shows the EOF baseline. Open question 3 (ensemble size) bears on it.
 - **Stage 4 (the U-Net and other machine learning):** optional, and not started.
-- **Commit:** the lagged-ensemble fix, its tests, the script options and this report are not yet committed.
+- **Commit:** the forecast SST model, its tests, the methodology decisions and this update are not yet committed.

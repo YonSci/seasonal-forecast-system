@@ -143,6 +143,7 @@ Canonical correlation analysis between the SST field and the rainfall field is r
 - Bias-correct and calibrate the retained systems against CHIRPS, as set out under Bias correction and probability calibration.
 - **Systems** (decision of 2026-12-30): for each centre and start month, the system that issued the forecast of the latest season year, with all of its hindcast years from 1993 to 2016, all members; listed in `config/models.yaml` (`c3s.systems`) with the catalogue date. Ten systems from nine centres: ECMWF, Météo-France, UK Met Office, DWD, CMCC, NCEP, JMA, BoM and the two ECCC models. A new system needs its own hindcast and calibration.
 - Add ECMWF forecast SST as a second predictor set, trained on the hindcast. It captures change within the season, such as a decaying El Niño, that lagged observed SST misses.
+- **Forecast SST model** (decisions of 2027-01-01): its own EOF model, built as the EOF baseline (same rainfall field, EOF analysis, lasso and forecast distribution) but with a pool of the six SST indices of the observed pool, the same boxes, computed from the ECMWF forecast SST. Each index is the mean over the months of the target still to come (February to May for the January issue of the whole season, May alone for its May issue) of the ensemble mean of all members. Its straight-line trend is removed inside the loop, as for the observed SST. It is trained and scored leave-one-year-out on the ECMWF hindcast years 1993 to 2016 only, and scored beside the EOF baseline, CCA and the calibrated C3S forecasts as its own model; with an observed part it follows the same rule as the EOF baseline.
 
 ### Stage 3: Hybrid
 
@@ -150,7 +151,7 @@ The statistical map and the calibrated dynamical map are combined. Weights come 
 
 Weights (decision of 2026-12-30): at each cell, the tercile probabilities of the two parts are averaged with weights proportional to each part's positive RPSS, the RPSS taken over the same 5 by 5 window as the calibration for stability. The weights are equal where the two RPSS differ by less than 0.05, or where both are zero or below. For each held-out year the RPSS comes from the other years only. For an issue with an observed part, the RPSS is the one against the observed part (`rpss_added`).
 
-The hybrid is built twice, once with the EOF baseline and once with CCA as its statistical part, and both are scored per target and start month against the baseline and each calibrated system. CCA was ahead of the EOF baseline in 7 of 13 target and start-month cases on RPSS in phase 6 (decision of 2026-12-30). Which statistical part the published hybrid uses is not yet decided; see Open decisions.
+The hybrid is built twice, once with the EOF baseline and once with CCA as its statistical part, and both are scored per target and start month against the baseline and each calibrated system. CCA was ahead of the EOF baseline in 7 of 13 target and start-month cases on RPSS in phase 6 (decision of 2026-12-30). Decision of 2027-01-01, after both hybrids were scored: the published forecast is the hybrid with CCA as its statistical part, for every target and start month. The EOF hybrid and the multi-system mean stay as recorded comparisons.
 
 ### Stage 4: Machine-learning comparison (optional)
 
@@ -173,7 +174,7 @@ The calibration is done as follows.
 1. Apply a square-root transform to rainfall before fitting. Rainfall is not normally distributed, least of all in dry areas.
 2. **Ensemble regression, the default:** regress CHIRPS rainfall on the ensemble mean. The slope shrinks towards zero where the model has no skill, which pulls the forecast back to climatology.
 3. Take the forecast distribution from the regression: its centre from the fitted value and its width from the residual error. Compare it with the CHIRPS tercile boundaries to get the three probabilities.
-4. **Extended logistic regression, for dry areas such as the southeast:** predict the probability of rainfall falling below a threshold directly from the ensemble mean. The threshold is itself a predictor, so one model serves every threshold and the probabilities stay consistent. No normal distribution is assumed. Which cells count as dry is decided after both methods are fitted everywhere inside cross-validation and their skill maps compared (decision of 2026-12-30).
+4. **Extended logistic regression, for dry areas such as the southeast:** predict the probability of rainfall falling below a threshold directly from the ensemble mean. The threshold is itself a predictor, so one model serves every threshold and the probabilities stay consistent. No normal distribution is assumed. Which cells count as dry is decided after both methods are fitted everywhere inside cross-validation and their skill maps compared (decision of 2026-12-30). Decision of 2027-01-01, after that comparison: ELR replaces the regression nowhere. Its hindcasts stay recorded for comparison but it is not used in the multi-system mean, the hybrid or the published forecast.
 5. Pool neighbouring grid cells, or zones with the same climate, into one regression. A single grid cell has only 24 points, which is too few for a stable fit. The pool is the neighbouring cells: a square window of 5 by 5 cells of the analysis grid (1.25 degrees, about the systems' own resolution) centred on each cell, its size in configuration (decision of 2026-12-30).
 6. With several systems, calibrate each one separately and average the probabilities with equal weights. Estimated weights are unreliable on a record this short.
 
@@ -640,12 +641,13 @@ These points are not yet fixed and change the details above.
 - [x] Observed SST product: ERSST v5 (decided 2026-12-22).
 - [x] Level of the upper-level jet wind: 200 hPa (decided 2026-12-22).
 - [x] C3S systems for the screening: the current system of each centre per start month, ten in all; rainfall from every system, SST from ECMWF only (decided 2026-12-30).
-- [ ] Statistical part of the published hybrid: the EOF baseline or CCA, and the rule for choosing, after both hybrids are scored in phase 7.
+- [x] Statistical part of the published hybrid: CCA, for every target and start month (decided 2027-01-01).
 - [x] Reference period for the tercile categories: all training years inside cross-validation; a fixed 1991 to 2020 for the published forecast (decided 2026-12-22).
 - [ ] Access to ENACTS from the Ethiopian Meteorological Institute.
 - [ ] Whether to run the U-Net stage at all.
 - [x] Pooling units for the calibration: neighbouring cells, a 5 by 5 window (decided 2026-12-30).
-- [ ] Where extended logistic regression replaces the ensemble regression: after both are fitted everywhere and compared.
+- [x] Where extended logistic regression replaces the ensemble regression: nowhere (decided 2027-01-01).
+- [x] ECMWF forecast SST predictor set: its own EOF model of the six SST indices, means of the months still to come, detrended, on 1993 to 2016 (decided 2027-01-01).
 - [x] Mask thresholds: 50 and 25 millimetres kept after review of the first mask map, including the February to March cells in the southeast; a zero lower tercile means exactly zero (decided 2026-12-23).
 - [x] National boundary for the country mask of the model: geoBoundaries ADM0 (gbOpen), a cell inside when at least half its area is (decided 2026-12-22). Lake Tana stays outside, as the polygon has it (decided 2026-12-22).
 - [x] Dry-cell mask: one mask per target, each from its own mean and lower tercile (decided 2026-12-22).

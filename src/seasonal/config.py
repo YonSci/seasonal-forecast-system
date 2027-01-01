@@ -277,6 +277,23 @@ def predictor_settings(config_dir: Path | None = None) -> dict:
                 raise ConfigError(
                     f"Pool {season}/{country} names unknown predictors: {sorted(unknown)}"
                 )
+            fsst = pool.get("forecast_sst")
+            if fsst is None:
+                continue
+            names = fsst.get("predictors") or []
+            if not fsst.get("system") or not names:
+                raise ConfigError(
+                    f"Pool {season}/{country} forecast_sst needs a system and predictors."
+                )
+            not_sst = [
+                n
+                for n in names
+                if content["predictors"].get(n, {}).get("field") != "ersst"
+            ]
+            if not_sst:
+                raise ConfigError(
+                    f"Pool {season}/{country} forecast_sst: not SST predictors: {not_sst}"
+                )
     return content
 
 

@@ -7,8 +7,10 @@ period 1993 to 2016 and writes to docs/progress/figures/phase-7/:
 - screening_rpss.png: each C3S system (rows) for each target and start month
   (columns): the country RPSS of its calibrated (ensemble regression)
   hindcast; a system is kept where it is above zero (decision of 2026-12-30).
-- comparison_rpss.png: the statistical models, the multi-system mean and the
-  two hybrids for each target and start month.
+- comparison_rpss.png: the statistical models (the EOF baseline, CCA and the
+  EOF model on ECMWF forecast SST), the multi-system mean and the two hybrids
+  for each target and start month. The published forecast is the CCA hybrid
+  (decision of 2027-01-01).
 
 For an issue with an observed part the score is ``rpss_added``, the RPSS
 against the observed part plus the climatology of the months remaining, so
@@ -51,6 +53,7 @@ SYSTEMS = [
 COMPARE = [
     "eof_baseline",
     "cca",
+    "eof_forecast_sst",
     "c3s_multi_regression",
     "hybrid_eof_baseline",
     "hybrid_cca",
@@ -58,6 +61,7 @@ COMPARE = [
 LABELS = {
     "eof_baseline": "EOF baseline",
     "cca": "CCA",
+    "eof_forecast_sst": "EOF, forecast SST",
     "c3s_multi_regression": "C3S multi-system",
     "hybrid_eof_baseline": "Hybrid, EOF",
     "hybrid_cca": "Hybrid, CCA",

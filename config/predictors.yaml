@@ -139,3 +139,6 @@ pools:
     ethiopia:
       lag_months: 1
       predictors: [nino34, wpg, wio, iod, cio, mediterranean, u850_indian, jet_latitude, red_sea_trough, arabian_high]
+      forecast_sst:                # second predictor set: the same SST boxes from a C3S system's forecast (decision 2027-01-01)
+        system: ecmwf              # key in models.yaml c3s.systems; its SST store of each start month
+        predictors: [nino34, wpg, wio, iod, cio, mediterranean]   # means of the target's months still to come, ensemble mean of all members
