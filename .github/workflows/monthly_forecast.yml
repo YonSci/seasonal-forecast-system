@@ -38,7 +38,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 180
     env:
-      SEASONAL_DATA_DIR: ${{ runner.temp }}/seasonal-data
       R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
       R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
       R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
@@ -48,6 +47,10 @@ jobs:
       VERCEL_DEPLOY_HOOK_URL: ${{ secrets.VERCEL_DEPLOY_HOOK_URL }}
       PYTHONUNBUFFERED: "1"
     steps:
+      # The runner context exists only inside steps, not in the job's env.
+      - name: Data folder
+        run: echo "SEASONAL_DATA_DIR=${{ runner.temp }}/seasonal-data" >> "$GITHUB_ENV"
+
       - uses: actions/checkout@v4
 
       - name: Install uv
