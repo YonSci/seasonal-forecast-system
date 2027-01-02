@@ -20,7 +20,9 @@ The decisions of 2027-01-02 are in `docs/methodology.md`, under "System architec
 
 Committed so far:
 - `0065677`: phase 8 and the first version of this report (CI run 53260393984, 223 passed);
-- `cab3e81`: the workflow's data folder set in a step.
+- `cab3e81`: the workflow's data folder set in a step;
+- `c0147a5`: the answers of 2027-01-02 (section 5);
+- `7b86597`: a test fix for CI, which runs with `GITHUB_ACTIONS=true` (CI run of `7b86597`: 229 passed in 43.06 s).
 
 Then, on 2027-01-02, you asked me to suggest answers to the open questions and implement them. Each answer is in section 5, marked as awaiting your review, and in `docs/methodology.md` with that mark. Nothing has been uploaded to R2 or deployed.
 
