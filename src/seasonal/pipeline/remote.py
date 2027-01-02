@@ -1,21 +1,23 @@
 """The pipeline's storage in Cloudflare R2 (methodology, System architecture and
 deployment; decisions of 2027-01-02).
 
-One bucket, ``R2_BUCKET``, holds two trees:
+Two buckets (proposed by Claude and implemented at the user's request of
+2027-01-02; awaiting review), because R2 makes a whole bucket public or none:
 
-- ``state/``: this project's stores and downloads that the monthly run needs,
-  the same paths as under ``SEASONAL_DATA_DIR`` (``state/zarr/...``,
-  ``state/raw/...``). Seeded once from the laptop, then extended by each run.
-- ``published/``: the published forecasts, the same tree as
-  ``<SEASONAL_DATA_DIR>/outputs/published``, read by the site and the API.
+- ``R2_BUCKET``, private: ``state/``, this project's stores and downloads that
+  the monthly run needs, the same paths as under ``SEASONAL_DATA_DIR``
+  (``state/zarr/...``, ``state/raw/...``). Seeded once from the laptop, then
+  extended by each run.
+- ``R2_PUBLIC_BUCKET``, public: the published forecasts at its root, the same
+  tree as ``<SEASONAL_DATA_DIR>/outputs/published``, read by the site and the API.
 
 Run the seed once, from the machine that holds the stores::
 
     python -m seasonal.pipeline.remote seed --domain <key> --season <key> [--plan]
 
 R2 is reached through its S3-compatible interface with s3fs, from
-``R2_ACCOUNT_ID``, ``R2_ACCESS_KEY_ID``, ``R2_SECRET_ACCESS_KEY`` and
-``R2_BUCKET``. The functions take any fsspec filesystem, so the tests use a
+``R2_ACCOUNT_ID``, ``R2_ACCESS_KEY_ID``, ``R2_SECRET_ACCESS_KEY``, ``R2_BUCKET``
+and ``R2_PUBLIC_BUCKET``. The functions take any fsspec filesystem, so the tests use a
 local folder and never touch R2.
 """
 
@@ -36,8 +38,15 @@ from seasonal.data.chirps import prelim_store_path
 from seasonal.data.chirps import store_path as chirps_store_path
 from seasonal.data.download import c3s_dir, raw_dir
 
-R2_VARS = ("R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET")
-STATE, PUBLISHED = "state", "published"
+R2_VARS = (
+    "R2_ACCOUNT_ID",
+    "R2_ACCESS_KEY_ID",
+    "R2_SECRET_ACCESS_KEY",
+    "R2_BUCKET",
+    "R2_PUBLIC_BUCKET",
+)
+STATE = "state"
+PUBLISHED = ""  # the published tree is the root of the public bucket
 # Files of a forecast issue are replaced only while it is a demonstration, so
 # the CDN keeps them a day; an issued forecast never changes. The catalogue
 # and the outline change with every run.
@@ -64,8 +73,8 @@ def r2_settings() -> dict[str, str]:
     return {v: os.environ[v].strip() for v in R2_VARS}
 
 
-def r2_filesystem() -> tuple[fsspec.AbstractFileSystem, str]:
-    """The R2 filesystem and the bucket, the root of every remote path."""
+def r2_buckets() -> Buckets:
+    """The private state bucket and the public published bucket on R2."""
     import s3fs
 
     s = r2_settings()
@@ -75,7 +84,11 @@ def r2_filesystem() -> tuple[fsspec.AbstractFileSystem, str]:
         endpoint_url=f"https://{s['R2_ACCOUNT_ID']}.r2.cloudflarestorage.com",
         client_kwargs={"region_name": "auto"},
     )
-    return fs, s["R2_BUCKET"]
+    if s["R2_BUCKET"] == s["R2_PUBLIC_BUCKET"]:
+        raise config.ConfigError(
+            "R2_BUCKET and R2_PUBLIC_BUCKET must differ: the state stays private"
+        )
+    return Buckets(Remote(fs, s["R2_BUCKET"]), Remote(fs, s["R2_PUBLIC_BUCKET"]))
 
 
 @dataclass(frozen=True)
@@ -84,7 +97,8 @@ class Remote:
     root: str  # the bucket on R2, a folder in the tests
 
     def path(self, rel: str) -> str:
-        return f"{self.root.rstrip('/')}/{rel.strip('/')}"
+        rel = rel.strip("/")
+        return f"{self.root.rstrip('/')}/{rel}" if rel else self.root.rstrip("/")
 
     def exists(self, rel: str) -> bool:
         return self.fs.exists(self.path(rel))
@@ -141,6 +155,12 @@ class Remote:
             if stale:
                 self.fs.rm(stale)
         return len(files)
+
+
+@dataclass(frozen=True)
+class Buckets:
+    state: Remote  # private
+    published: Remote  # public; the published tree at its root
 
 
 def _is_local(fs) -> bool:
@@ -200,60 +220,63 @@ def rel_state(path: Path, data_dir: Path | None = None) -> str:
 
 
 def seed(
-    remote: Remote,
+    buckets: Buckets,
     domain: config.Domain,
     season: config.Season,
     plan_only: bool = False,
     data_dir: Path | None = None,
 ) -> dict[str, int]:
     """Upload the state and the published tree once (decision of 2027-01-02).
-    A path the remote already holds is left as it is: the seed never
-    overwrites what a scheduled run has written."""
+    A state path the private bucket already holds is left as it is: the seed
+    never overwrites what a scheduled run has written. The published tree is
+    pushed whole, and an issued forecast there is never replaced."""
     base = data_dir or config.data_dir()
     counts = {"uploaded": 0, "present": 0, "missing here": 0, "files": 0}
-    items = [(p, rel_state(p, base)) for p in state_paths(domain, season, None, base)]
-    items.append((base / "outputs" / "published", PUBLISHED))
-    for local, rel in items:
+    for local in state_paths(domain, season, None, base):
+        rel = rel_state(local, base)
         if not local.exists():
             counts["missing here"] += 1
             print(f"missing here: {local}")
             continue
-        if remote.exists(rel) and rel != PUBLISHED:
+        if buckets.state.exists(rel):
             counts["present"] += 1
             continue
-        if plan_only:
-            n = (
-                1
-                if local.is_file()
-                else sum(1 for f in local.rglob("*") if f.is_file())
-            )
-            print(f"plan {rel}: {n} files")
-            counts["files"] += n
-            continue
-        if rel == PUBLISHED:
-            n = push_published_tree(remote, local)
-        else:
-            n = remote.push(local, rel)
-        counts["uploaded"] += 1
+        n = _count(local)
+        if not plan_only:
+            n = buckets.state.push(local, rel)
+            counts["uploaded"] += 1
         counts["files"] += n
-        print(f"uploaded {rel}: {n} files", flush=True)
+        print(f"{'plan' if plan_only else 'uploaded'} {rel}: {n} files", flush=True)
+    published = base / "outputs" / "published"
+    if published.is_dir():
+        n = _count(published)
+        if not plan_only:
+            n = push_published_tree(buckets.published, published)
+            counts["uploaded"] += 1
+        counts["files"] += n
+        print(f"{'plan' if plan_only else 'uploaded'} the published tree: {n} files")
     return counts
 
 
+def _count(local: Path) -> int:
+    return 1 if local.is_file() else sum(1 for f in local.rglob("*") if f.is_file())
+
+
+def published_rel(path: Path, root: Path) -> str:
+    """A path of the local published tree, as a path in the public bucket."""
+    return path.relative_to(root).as_posix()
+
+
 def push_published_tree(remote: Remote, root: Path) -> int:
-    """Every published forecast not yet on the remote, then the catalogue and
-    outlines. A forecast the remote holds with a status other than
-    demonstration is never replaced (CLAUDE.md, rule 11)."""
+    """Every published forecast, then the catalogue and outlines, to the public
+    bucket. A forecast it holds with a status other than demonstration is
+    never replaced (CLAUDE.md, rule 11)."""
     n = 0
     for meta in sorted(root.glob("*/*/*/*/metadata.json")):
-        folder = meta.parent
-        rel = f"{PUBLISHED}/{folder.relative_to(root).as_posix()}"
-        n += push_issue_folder(remote, folder, rel)
+        n += push_issue_folder(remote, meta.parent, published_rel(meta.parent, root))
     for f in [root / "catalog.json", *sorted(root.glob("*/outline.geojson"))]:
         if f.is_file():
-            n += remote.push(
-                f, f"{PUBLISHED}/{f.relative_to(root).as_posix()}", CACHE_CHANGING
-            )
+            n += remote.push(f, published_rel(f, root), CACHE_CHANGING)
     return n
 
 
@@ -278,9 +301,8 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--plan", action="store_true", help="list, upload nothing")
     args = parser.parse_args(argv)
     config.load_env()
-    fs, bucket = r2_filesystem()
     counts = seed(
-        Remote(fs, bucket),
+        r2_buckets(),
         config.domain(args.domain),
         config.seasons()[args.season],
         args.plan,

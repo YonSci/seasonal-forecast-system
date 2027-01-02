@@ -6,10 +6,13 @@ name: monthly forecast
 # Which months have an issue comes from config/seasons.yaml, so the run is
 # scheduled every month: in a month that starts no season it does nothing.
 # C3S publishes ECMWF on the 6th and the other systems on the 10th at 12 UTC.
+# The run on the 11th waits for a system that is late; the runs on the 13th
+# and 15th try again, and the 15th (published.wait_for_systems_until_day)
+# publishes with the systems present. An issue already complete is skipped.
 
 on:
   schedule:
-    - cron: "0 6 11 * *"
+    - cron: "0 6 11,13,15 * *"
   workflow_dispatch:
     inputs:
       year:
@@ -22,6 +25,14 @@ on:
         default: ""
       plan:
         description: "List the downloads only; publish nothing"
+        type: boolean
+        default: false
+      publish_incomplete:
+        description: "Publish now without the systems that are late"
+        type: boolean
+        default: false
+      force:
+        description: "Rerun an issue already published with every system"
         type: boolean
         default: false
 
@@ -37,11 +48,14 @@ jobs:
   forecast:
     runs-on: ubuntu-latest
     timeout-minutes: 180
+    outputs:
+      published: ${{ steps.run.outputs.published }}
     env:
       R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
       R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
       R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
       R2_BUCKET: ${{ secrets.R2_BUCKET }}
+      R2_PUBLIC_BUCKET: ${{ secrets.R2_PUBLIC_BUCKET }}
       CDSAPI_URL: ${{ secrets.CDSAPI_URL }}
       CDSAPI_KEY: ${{ secrets.CDSAPI_KEY }}
       VERCEL_DEPLOY_HOOK_URL: ${{ secrets.VERCEL_DEPLOY_HOOK_URL }}
@@ -63,10 +77,13 @@ jobs:
         run: uv sync --locked
 
       - name: Run
+        id: run
         env:
           YEAR: ${{ inputs.year }}
           START_MONTH: ${{ inputs.start_month }}
           PLAN: ${{ inputs.plan }}
+          PUBLISH_INCOMPLETE: ${{ inputs.publish_incomplete }}
+          FORCE: ${{ inputs.force }}
         run: |
           args=(--status demonstration)
           if [ -n "$YEAR" ] || [ -n "$START_MONTH" ]; then
@@ -74,6 +91,12 @@ jobs:
           fi
           if [ "$PLAN" = "true" ]; then
             args+=(--plan)
+          fi
+          if [ "$PUBLISH_INCOMPLETE" = "true" ]; then
+            args+=(--publish-incomplete)
+          fi
+          if [ "$FORCE" = "true" ]; then
+            args+=(--force)
           fi
           uv run python -m seasonal.pipeline.scheduled "${args[@]}"
 
@@ -85,5 +108,77 @@ jobs:
           path: |
             ${{ runner.temp }}/seasonal-data/outputs/logs/
             ${{ runner.temp }}/seasonal-data/raw/c3s/catalogue_*.json
+          if-no-files-found: ignore
+          retention-days: 90
+
+  # After a publish: the site built from the public bucket, as Vercel builds
+  # it, with the API reading R2, checked and photographed by the Playwright
+  # tests (proposed by Claude and implemented at the user's request of
+  # 2027-01-02; awaiting review). Needs the repository variable R2_PUBLIC_URL.
+  site-check:
+    needs: forecast
+    if: needs.forecast.outputs.published == 'true' && vars.R2_PUBLIC_URL != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      R2_PUBLIC_BUCKET: ${{ secrets.R2_PUBLIC_BUCKET }}
+      SEASONAL_API_SOURCE: r2
+      SEASONAL_API_CORS_ORIGINS: http://localhost:3000
+      SEASONAL_PUBLISHED_SOURCE: ${{ vars.R2_PUBLIC_URL }}
+      NEXT_PUBLIC_PUBLISHED_URL: ${{ vars.R2_PUBLIC_URL }}
+      NEXT_PUBLIC_API_URL: http://localhost:8000
+      FIGURES_DIR: site-check
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
+
+      - name: Set up Python
+        run: uv python install 3.12
+
+      - name: Install the API
+        run: uv sync --locked
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Build the site from the public bucket
+        working-directory: frontend
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+          npm run build
+
+      - name: Start the API and the site
+        run: |
+          uv run uvicorn api.main:app --port 8000 > api.log 2>&1 &
+          (cd frontend && npx http-server out -p 3000 -c-1 > ../site.log 2>&1 &)
+          for i in $(seq 1 60); do
+            if curl -fs http://localhost:8000/health > /dev/null && curl -fs http://localhost:3000/ > /dev/null; then
+              exit 0
+            fi
+            sleep 2
+          done
+          cat api.log site.log
+          exit 1
+
+      - name: Check the site
+        working-directory: frontend
+        run: npx playwright test
+
+      - name: Keep the screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: site-check-${{ github.run_id }}
+          path: site-check/
           if-no-files-found: ignore
           retention-days: 90

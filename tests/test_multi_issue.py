@@ -134,18 +134,26 @@ def test_the_multi_system_mean_keeps_the_systems_above_the_threshold():
 # --- the forecast of one issue, from stores and hindcast scores on disk ---
 
 
-def _store(tmp_path, key, n_hind, n_real, seed):
+def _store(tmp_path, key, n_hind, n_real, seed, lags_hind=None, lags_real=None):
+    """A system's store; lags are each member's start, days before the nominal
+    start: 0 for every member by default (a burst ensemble)."""
     rng = np.random.default_rng(seed)
     n_members = max(n_hind, n_real)
     values = np.full((YEARS.size, n_members, 2, LAT.size, LON.size), np.nan)
+    lags = np.full((YEARS.size, n_members), np.nan)
     signal = rng.normal(0, 1, (YEARS.size, 1, 1, 1, 1))
     for i, y in enumerate(YEARS):
         n = n_hind if y <= 2002 else n_real
+        given = lags_hind if y <= 2002 else lags_real
+        lags[i, :n] = np.zeros(n) if given is None else given
         values[i, :n] = (
             40 + 10 * signal[i] + rng.normal(0, 5, (n, 2, LAT.size, LON.size))
         ).clip(0)
     ds = xr.Dataset(
-        {"rainfall": (("year", "member", "lead", "lat", "lon"), values)},
+        {
+            "rainfall": (("year", "member", "lead", "lat", "lon"), values),
+            "start_lag_days": (("year", "member"), lags),
+        },
         coords={
             "year": YEARS,
             "member": np.arange(n_members),
@@ -158,7 +166,7 @@ def _store(tmp_path, key, n_hind, n_real, seed):
     )
     path = store_path(key, "rainfall", 1, DOMAIN, tmp_path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    ds.to_zarr(path, consolidated=False)
+    ds.to_zarr(path, mode="w", consolidated=False)
     return signal[:, 0, 0, 0, 0]
 
 
@@ -246,6 +254,41 @@ def test_the_issue_uses_the_kept_systems_and_records_every_one(on_disk):
     ds = multi_issue.archive_dataset(issue, _cells())
     assert list(ds["system"].values) == ["a", "b"]
     assert list(ds["kept"].values) == [True, False]
+
+
+def test_real_time_members_outside_the_hindcast_start_lags_are_left_out(
+    tmp_path, on_disk
+):
+    # a lagged ensemble: hindcast members started 2 to 8 days before the
+    # nominal start, real-time members on each of the 12 days before it
+    _store(
+        tmp_path,
+        "a",
+        n_hind=5,
+        n_real=12,
+        seed=1,
+        lags_hind=[2, 4, 4, 6, 8],
+        lags_real=np.arange(12),
+    )
+    issue = _issue(_parts(on_disk))
+    a = issue.records["a"]
+    assert a["start_lags_days"] == [2.0, 8.0]
+    assert (a["members_realtime_all"], a["members_realtime"]) == (12, 7)
+    assert a["members_per_draw"] == 5
+    b = issue.records["b"]  # a burst ensemble keeps every member
+    assert (b["members_realtime_all"], b["members_realtime"]) == (4, 4)
+    assert b["start_lags_days"] == [0.0, 0.0]
+
+
+def test_a_store_without_member_start_dates_is_refused(tmp_path, on_disk):
+    path = store_path("a", "rainfall", 1, DOMAIN, tmp_path)
+    ds = xr.open_zarr(path, consolidated=False).load().drop_vars("start_lag_days")
+    import shutil
+
+    shutil.rmtree(path)
+    ds.to_zarr(path, consolidated=False)
+    with pytest.raises(ValueError, match="no member start dates"):
+        _issue(_parts(on_disk))
 
 
 def test_no_rainfall_of_the_issue_year_or_outside_the_hindcast_reaches_the_fit(on_disk):

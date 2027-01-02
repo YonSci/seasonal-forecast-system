@@ -53,3 +53,4 @@ hybrid:                       # statistical and dynamical maps combined (decisio
 published:                    # the model the site publishes, for every target and start month
   model: c3s_multi_regression # the multi-system mean: the hybrids do not beat it (proposed 2027-01-01; awaiting review)
   issued_enabled: false       # 'issued' forecasts only after a decision; until then every run is a demonstration (decision 2027-01-02)
+  wait_for_systems_until_day: 15  # before this day of the month an issue waits for every configured system; on it, publishes with those present (proposed 2027-01-02; awaiting review)

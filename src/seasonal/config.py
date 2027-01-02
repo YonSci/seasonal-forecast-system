@@ -508,6 +508,20 @@ def issued_enabled(config_dir: Path | None = None) -> bool:
     return value
 
 
+def wait_until_day(config_dir: Path | None = None) -> int:
+    """models.yaml published.wait_for_systems_until_day: before this day of the
+    month the scheduled run waits for every configured C3S system of an issue;
+    on it, or later, it publishes with the systems present (proposed by Claude
+    and implemented at the user's request of 2027-01-02; awaiting review)."""
+    m = _read_yaml("models.yaml", config_dir).get("published") or {}
+    value = m.get("wait_for_systems_until_day")
+    if not isinstance(value, int) or isinstance(value, bool) or not 1 <= value <= 28:
+        raise ConfigError(
+            "models.yaml published.wait_for_systems_until_day must be a day from 1 to 28."
+        )
+    return value
+
+
 SKILL_SCORES = ("rpss", "rmsess", "acc")
 SKILL_PERIODS = ("all", "hindcast_period")
 

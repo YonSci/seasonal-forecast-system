@@ -140,14 +140,21 @@ def _store(years, n_members):
         },
     )
     ds["rainfall"].attrs = {"units": "mm per month"}
+    ds[c3s.LAG] = c3s.lag_array(
+        {(y, m): 5 * m for y in years for m in range(n_members)}, ds["rainfall"]
+    )
     return ds
+
+
+NEW_LAGS = {(2027, m): m for m in range(6)}  # a member started on each of 6 days
 
 
 def test_a_real_time_year_is_added_and_recorded():
     existing = _store([1993, 1994], 4)
     part = _store([2027], 6)["rainfall"].drop_vars("valid_month")
     receipt = {"members_by_year": {"03": {"2027": 6}}, "sha256": "x"}
-    ds = c3s.add_year(existing, part, "ukmo_s605_rainfall_start03_2027.grib", receipt)
+    name = "ukmo_s605_rainfall_start03_2027.grib"
+    ds = c3s.add_year(existing, part, name, receipt, NEW_LAGS)
     assert list(ds["year"].values) == [1993, 1994, 2027]
     assert ds.sizes["member"] == 6  # the hindcast years padded with empty members
     assert np.isnan(ds["rainfall"].sel(year=1993).isel(member=5)).all()
@@ -161,13 +168,36 @@ def test_a_real_time_year_is_added_and_recorded():
         "ukmo_s605_rainfall_start03_2027.grib",
     }
     assert list(ds["valid_month"].values) == [3, 4]
+    lags = ds[c3s.LAG]
+    assert list(lags.sel(year=1994).values[:4]) == [0, 5, 10, 15]  # kept
+    assert np.isnan(lags.sel(year=1994).values[4:]).all()
+    assert list(lags.sel(year=2027).values) == [0, 1, 2, 3, 4, 5]
     with pytest.raises(ValueError, match="already in the store"):
-        c3s.add_year(ds, part, "ukmo_s605_rainfall_start03_2027.grib", receipt)
+        c3s.add_year(ds, part, name, receipt, NEW_LAGS)
     with pytest.raises(ValueError, match="already holds the years"):
-        c3s.add_year(ds, part, "another.grib", receipt)
+        c3s.add_year(ds, part, "another.grib", receipt, NEW_LAGS)
     short = {"members_by_year": {"03": {"2027": 5}}}
     with pytest.raises(ValueError, match="members"):
-        c3s.add_year(existing, part, "x.grib", short)
+        c3s.add_year(existing, part, "x.grib", short, NEW_LAGS)
+    with pytest.raises(ValueError, match="start dates differ"):
+        c3s.add_year(existing, part, "x.grib", receipt, {(2027, 0): 0})
+    with pytest.raises(ValueError, match="no member start dates"):
+        c3s.add_year(existing.drop_vars(c3s.LAG), part, "x.grib", receipt, NEW_LAGS)
+
+
+def test_member_start_lags_are_read_from_the_true_start_dates():
+    # (nominal start, true start, member, lead) as ecCodes gives them
+    messages = [
+        (20260101, 20251227, 0, 2),
+        (20260101, 20251227, 0, 3),
+        (20260101, 20251212, 5, 2),
+        (20260201, 20260131, 0, 1),  # another start month: not this table
+        (19930101, 19930101, 0, 2),  # a burst member: lag 0
+    ]
+    table = c3s.lag_table(messages, 1)
+    assert table == {(2026, 0): 5, (2026, 5): 20, (1993, 0): 0}
+    with pytest.raises(ValueError, match="several start dates"):
+        c3s.lag_table(messages + [(20260101, 20251228, 0, 4)], 1)
 
 
 # --- R2, as a local folder ---
@@ -211,6 +241,9 @@ def test_an_issued_forecast_on_r2_is_never_replaced(bucket, tmp_path):
 def test_the_seed_uploads_the_state_once_and_keeps_what_is_there(
     bucket, tmp_path, monkeypatch
 ):
+    public = tmp_path / "public"
+    public.mkdir()
+    buckets = rm.Buckets(bucket, rm.Remote(bucket.fs, public.as_posix()))
     data = tmp_path / "data"
     monkeypatch.setenv(config.DATA_DIR_VAR, str(data))
     paths = rm.state_paths(ETHIOPIA, BELG, None, data)
@@ -220,12 +253,16 @@ def test_the_seed_uploads_the_state_once_and_keeps_what_is_there(
     pub = data / "outputs" / "published"
     _issue(pub / "ethiopia" / "belg" / "2026-01" / "season", "demonstration", "m")
     (pub / "catalog.json").write_text("{}")
-    counts = rm.seed(bucket, ETHIOPIA, BELG, data_dir=data)
+    counts = rm.seed(buckets, ETHIOPIA, BELG, data_dir=data)
     assert counts["uploaded"] == 4 and counts["missing here"] == len(paths) - 3
-    assert bucket.exists("published/catalog.json")
+    # the published tree at the root of the public bucket, the state only in
+    # the private one
+    assert (public / "catalog.json").is_file()
+    assert (public / "ethiopia/belg/2026-01/season/metadata.json").is_file()
+    assert not any(public.glob("state*")) and not bucket.exists("catalog.json")
     assert bucket.exists(rm.rel_state(paths[0], data))
     paths[0].write_text("changed here")
-    again = rm.seed(bucket, ETHIOPIA, BELG, data_dir=data)
+    again = rm.seed(buckets, ETHIOPIA, BELG, data_dir=data)
     assert again["present"] == 3  # a path R2 holds is never overwritten by the seed
     assert bucket.fs.cat_file(bucket.path(rm.rel_state(paths[0], data))) == b"x"
 
@@ -247,9 +284,13 @@ def test_missing_r2_variables_are_named(monkeypatch):
     monkeypatch.setenv("R2_BUCKET", "b")
     with pytest.raises(
         config.ConfigError,
-        match="R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY",
+        match="R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_PUBLIC_BUCKET",
     ):
         rm.r2_settings()
+    for v in rm.R2_VARS:
+        monkeypatch.setenv(v, "same")
+    with pytest.raises(config.ConfigError, match="must differ"):
+        rm.r2_buckets()
 
 
 # --- the issued status stays off ---
@@ -273,7 +314,7 @@ def test_the_api_reads_the_published_tree_from_r2(tmp_path, monkeypatch):
     from api import main
 
     bucket = tmp_path / "bucket"
-    folder = bucket / "published" / "dom" / "test" / "2027-01" / "season"
+    folder = bucket / "dom" / "test" / "2027-01" / "season"
     folder.mkdir(parents=True)
     (folder / "metadata.json").write_text(
         json.dumps({"status": "demonstration", "n": 1})
@@ -292,11 +333,11 @@ def test_the_api_reads_the_published_tree_from_r2(tmp_path, monkeypatch):
             }
         ],
     }
-    (bucket / "published" / "catalog.json").write_text(json.dumps(catalog))
+    (bucket / "catalog.json").write_text(json.dumps(catalog))
     monkeypatch.setenv("SEASONAL_API_SOURCE", "r2")
     for v in main.R2_VARS:
         monkeypatch.setenv(v, "test")
-    monkeypatch.setenv("R2_BUCKET", bucket.as_posix())
+    monkeypatch.setenv("R2_PUBLIC_BUCKET", bucket.as_posix())
     monkeypatch.setattr(main, "_r2", {"fs": fsspec.filesystem("file")})
     c = TestClient(main.app)
     assert c.get("/health").json() == {"status": "ok"}
@@ -347,3 +388,83 @@ def test_a_push_that_fails_half_way_leaves_the_old_files(bucket, tmp_path, monke
         rm.push_issue_folder(bucket, local, "published/z/season")
     assert bucket.exists("published/z/season/old.tif")  # nothing removed yet
     assert bucket.exists("published/z/season/metadata.json")
+
+
+# --- late systems and what a person should look at ---
+
+
+def _fit(folder: Path, systems: dict | None) -> None:
+    (folder / "archive").mkdir(parents=True, exist_ok=True)
+    (folder / "archive" / "fit.json").write_text(json.dumps({"systems": systems}))
+
+
+def test_an_issue_is_complete_only_with_every_configured_system(tmp_path):
+    issue = tmp_path / "outputs/published/ethiopia/belg/2027-03"
+    assert not scheduled.published_complete(tmp_path, "2027-03", ETHIOPIA, BELG)
+    _fit(
+        issue / "season",
+        {
+            "a": {"used": True},
+            "c": {"used": False, "why": "no system for this start month"},
+        },
+    )
+    _fit(issue / "FM", None)  # an observed sub-season: no systems
+    assert scheduled.published_complete(tmp_path, "2027-03", ETHIOPIA, BELG)
+    _fit(
+        issue / "AM",
+        {"a": {"used": True}, "b": {"used": False, "why": "no forecast for 2027"}},
+    )
+    assert not scheduled.published_complete(tmp_path, "2027-03", ETHIOPIA, BELG)
+
+
+def test_the_waiting_day_comes_from_configuration(tmp_path):
+    assert config.wait_until_day() == 15
+    (tmp_path / "models.yaml").write_text(
+        "published:\n  wait_for_systems_until_day: 31\n"
+    )
+    with pytest.raises(config.ConfigError, match="a day from 1 to 28"):
+        config.wait_until_day(tmp_path)
+
+
+def test_points_of_attention_reach_the_github_run_page(tmp_path, monkeypatch, capsys):
+    records = [
+        {
+            "domain": "ethiopia",
+            "season": "belg",
+            "issue": "2027-01",
+            "notes": [
+                "ecmwf: the catalogue also offers system(s) ['52'] for 2027 start 01; the configured one is 51",
+                "already in the stores, not requested again: ['dwd']",
+            ],
+            "waiting": ["jma"],
+            "systems_without_the_year": ["jma"],
+            "published": [],
+        },
+        {
+            "domain": "ethiopia",
+            "season": "belg",
+            "issue": "2027-02",
+            "notes": [],
+            "systems_without_the_year": ["bom"],
+            "published": ["season"],
+        },
+    ]
+    assert scheduled.attention(records[0]) == [
+        records[0]["notes"][0],
+        "waiting for ['jma']: nothing published yet",
+    ]
+    assert scheduled.attention(records[1]) == ["published without ['bom']"]
+    scheduled.report_to_github(records)  # not on GitHub: nothing
+    assert capsys.readouterr().out == ""
+    summary, output = tmp_path / "summary.md", tmp_path / "output"
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    scheduled.report_to_github(records)
+    out = capsys.readouterr().out
+    assert out.count("::warning title=ethiopia belg 2027-01::") == 2
+    assert (
+        "| ethiopia belg 2027-02 | season | published without ['bom'] |"
+        in summary.read_text()
+    )
+    assert output.read_text() == "published=true\n"

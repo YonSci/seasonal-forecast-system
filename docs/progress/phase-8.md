@@ -18,7 +18,11 @@ The decisions of 2027-01-02 are in `docs/methodology.md`, under "System architec
 - scheduled forecasts are published as "demonstration";
 - the monthly downloads are written up first.
 
-Committed together with this report; nothing has been uploaded to R2 or deployed.
+Committed so far:
+- `0065677`: phase 8 and the first version of this report (CI run 53260393984, 223 passed);
+- `cab3e81`: the workflow's data folder set in a step.
+
+Then, on 2027-01-02, you asked me to suggest answers to the open questions and implement them. Each answer is in section 5, marked as awaiting your review, and in `docs/methodology.md` with that mark. Nothing has been uploaded to R2 or deployed.
 
 ## 1. What was built
 
@@ -93,8 +97,26 @@ Committed together with this report; nothing has been uploaded to R2 or deployed
 - `docs/download_list.md`, section 8: the monthly requests and their sizes, for you to read before anything is downloaded.
 - `docs/methodology.md`: the three decisions of 2027-01-02.
 
+**Second round: the answers of 2027-01-02** (section 5)
+- **Two buckets:**
+  - `remote.py`: `Buckets(state, published)` and `r2_buckets()`, with `R2_PUBLIC_BUCKET` beside `R2_BUCKET`; the two names must differ.
+  - The published tree is at the root of the public bucket. The seed and the scheduled run write the state to the private bucket and the forecasts to the public one.
+  - `api/main.py` reads `R2_PUBLIC_BUCKET` only, so Render needs a read-only key for that bucket alone.
+  - Updated to match: `render.yaml`, `.env.example` and `docs/deployment.md`.
+- **Late systems:** the schedule is now the 11th, 13th and 15th.
+  - Before `published.wait_for_systems_until_day` (15, in `config/models.yaml`; `config.wait_until_day()`), an issue whose configured systems lack the year waits. Nothing is published, and the state is still pushed.
+  - On that day, or with `--publish-incomplete`, it is published with the systems present.
+  - `published_complete` skips an issue already published with every system, unless `--force` is given. The workflow has both options.
+- **System versions and other points to look at:** `scheduled.attention` and `report_to_github`. On GitHub Actions each point becomes a warning, with a table on the run's summary page, and the output `published` is set for the next job.
+- **JMA and the other lagged ensembles:**
+  - `c3s.member_starts` reads each message's true and nominal start with ecCodes (cfgrib keeps only the nominal one). `lag_table` and `lag_array` turn them into each member's start lag.
+  - Each rainfall store now holds `start_lag_days` (year, member), checked against the members that have rainfall. `add_year` carries it over.
+  - `ingest --variable rainfall` rebuilt the 50 stores.
+  - `multi_issue.lag_window`: only real-time members started within the hindcast members' lags are drawn from. The range and the members kept are recorded with the forecast. A store without lags is refused.
+- **Site check:** a `site-check` job in `monthly_forecast.yml`, after a run that published. It builds the site from the public bucket, starts the API on R2 and serves the pages, then runs the Playwright checks and keeps the screenshots. It needs the repository variable `R2_PUBLIC_URL`.
+
 **Tests**
-- `tests/test_scheduled.py` (new, 15 tests):
+- `tests/test_scheduled.py` (new, 19 tests after the second round):
   - the request planning and the catalogue filter;
   - the CHIRPS month plan and the stop at the first 404;
   - adding a real-time year to a store;
@@ -103,7 +125,9 @@ Committed together with this report; nothing has been uploaded to R2 or deployed
   - the seed never overwrites, and the state holds this project's files only;
   - the missing R2 variables are named;
   - "issued" is refused;
-  - the API in R2 mode, and the API importing nothing heavy in R2 mode.
+  - the API in R2 mode, and the API importing nothing heavy in R2 mode;
+  - second round: the published tree only in the public bucket; the two bucket names must differ; member start lags read from the true start dates; an issue complete only with every configured system; the waiting day; the points of attention on the GitHub run page.
+- `tests/test_multi_issue.py`: two tests. Real-time members outside the hindcast's lags are left out, while a burst ensemble keeps all of them; a store without start dates is refused.
 - `tests/test_chirps.py`: one test that a store is extended on a runner without its earlier source files, and that a changed file is still refused.
 
 ## 2. Test results
@@ -143,6 +167,32 @@ tests/test_chirps.py::test_the_scheduled_run_extends_a_store_without_its_earlier
 
 Earlier runs of the full suite on this laptop took 109 to 184 s while other work was running. The suite of phase 7 took 33.5 s on CI (run 53198754404).
 
+After the second round (2027-01-02):
+
+```
+.venv/Scripts/ruff check .
+All checks passed!
+
+.venv/Scripts/ruff format --check .
+85 files already formatted
+
+.venv/Scripts/pytest -q -p no:cacheprovider
+229 passed in 139.78s (0:02:19)
+```
+
+The new tests of the second round (`pytest -p no:cacheprovider -v tests/test_scheduled.py tests/test_multi_issue.py`, lines of these tests only):
+
+```
+tests/test_scheduled.py::test_member_start_lags_are_read_from_the_true_start_dates PASSED
+tests/test_scheduled.py::test_the_seed_uploads_the_state_once_and_keeps_what_is_there PASSED
+tests/test_scheduled.py::test_missing_r2_variables_are_named PASSED
+tests/test_scheduled.py::test_an_issue_is_complete_only_with_every_configured_system PASSED
+tests/test_scheduled.py::test_the_waiting_day_comes_from_configuration PASSED
+tests/test_scheduled.py::test_points_of_attention_reach_the_github_run_page PASSED
+tests/test_multi_issue.py::test_real_time_members_outside_the_hindcast_start_lags_are_left_out PASSED
+tests/test_multi_issue.py::test_a_store_without_member_start_dates_is_refused PASSED
+```
+
 ## 3. Evidence
 
 ### The rehearsal: a run without the laptop's data folder
@@ -171,6 +221,65 @@ With the saved catalogue of 2026-12-30:
 - **CHIRPS, January 2027 issue:** final December 2026 to try; no preliminary months.
 - **CHIRPS, March 2027 issue:** final December 2026 to February 2027 to try, and preliminary February if its final file is not out.
 
+### Start lags of the members (question 4)
+
+Read with ecCodes from this project's GRIB files (`dataDate` against `indexingDate`). The lags are in days before the nominal start.
+
+| System | Start | Hindcast members: lags, mean | 2026 real-time members: lags, mean |
+| --- | --- | --- | --- |
+| JMA | January | 5 and 20 only, 5 members each; mean 12.5 | every day 0 to 30, 155 members; mean 15.0 |
+| JMA | March | 4 to 20 (4 distinct); mean 11.8 | 0 to 27, 140 members; mean 13.5 |
+| NCEP | March | 4 to 25 (10 distinct); mean 14.2 | 0 to 28, 112 members; mean 13.5 |
+| UK Met Office | January | 0 to 23 (4 distinct); mean 11.2 | 0 to 30, 62 members; mean 15.0 |
+| BoM | January | 0 to 8; mean 4.0 | 0 to 10, 121 members; mean 5.0 |
+| ECMWF, Météo-France, DWD, CMCC, ECCC 4 and 5 | all | 0 | 0 |
+
+Real-time members kept by the window, of the 2026 members:
+
+| System | January | February | March | April | May |
+| --- | --- | --- | --- | --- | --- |
+| JMA | 80 of 155 (5 to 20) | 50 of 55 (1 to 16) | 85 of 140 (4 to 20) | 80 of 155 | 80 of 150 |
+| NCEP | 124 of 124 (0 to 30) | 104 of 124 (1 to 26) | 88 of 112 (4 to 25) | 124 of 124 | 104 of 120 |
+| UK Met Office | 48 of 62 (0 to 23) | 48 of 62 | 44 of 56 (0 to 21) | 48 of 60 | 46 of 60 |
+| BoM | 99 of 121 (0 to 8) | 99 of 121 | 110 of 121 (0 to 9) | 88 of 110 | 99 of 121 |
+
+Mean lag of the kept members against the hindcast's:
+- January: JMA 12.5 (hindcast 12.5), NCEP 15.0 (15.0), UK Met Office 11.5 (11.2), BoM 4.0 (4.0).
+- March: JMA 12.0 (11.8), NCEP 14.5 (14.2), UK Met Office 10.5 (9.2), BoM 4.5 (4.2).
+
+**The rebuilt stores:**
+- `python -m seasonal.data.c3s --domain ethiopia --season belg --variable rainfall`: `{'written': 50, 'no files': 0}`.
+- The rainfall, the shapes and the member counts of all 50 stores are identical to before: the SHA-256 of each store's rainfall was compared before and after.
+
+### The 2026 demonstrations republished with the lag rule
+
+- **Command:** `python -m seasonal.pipeline.run_monthly --domain ethiopia --season belg --status demonstration --all-issues --year 2026`.
+- **Result:** 15 targets in 493.0 s, exit 0 (`data/outputs/logs/publish_multi_2026_lags.log`).
+- **Comparison:** against a copy of the tree taken before the change. "Change in probability" is the absolute change of the three tercile probabilities over the cells of the country.
+
+| Issue | Target | Kept before | Kept after | Multi-system: mean / max change in probability | Lagged systems: mean change | Cells changing most likely category |
+| --- | --- | --- | --- | --- | --- | --- |
+| 2026-01 | season | 10 | 10 (same) | 0.003 / 0.014 | jma 0.015; ncep 0.000; ukmo 0.012; bom 0.007 | 25 of 1474 |
+| 2026-01 | FM | 5 | 5 (same) | 0.005 / 0.018 | jma 0.010; ncep 0.000; ukmo 0.011; bom 0.017 | 37 of 1157 |
+| 2026-01 | AM | 5 | 5 (same) | 0.003 / 0.015 | jma 0.015; ncep 0.000; ukmo 0.014; bom 0.006 | 38 of 1475 |
+| 2026-02 | season | 10 | 10 (same) | 0.002 / 0.010 | jma 0.003; ncep 0.007; ukmo 0.009; bom 0.005 | 20 of 1474 |
+| 2026-02 | FM | 8 | 8 (same) | 0.002 / 0.013 | jma 0.004; ncep 0.006; ukmo 0.023; bom 0.005 | 29 of 1157 |
+| 2026-02 | AM | 6 | 6 (same) | 0.002 / 0.013 | jma 0.002; ncep 0.005; ukmo 0.012; bom 0.004 | 30 of 1475 |
+| 2026-03 | season | 10 | 10 (same) | 0.003 / 0.009 | jma 0.018; ncep 0.004; ukmo 0.015; bom 0.008 | 18 of 1474 |
+| 2026-03 | FM | 10 | 10 (same) | 0.003 / 0.021 | jma 0.011; ncep 0.004; ukmo 0.017; bom 0.009 | 19 of 1157 |
+| 2026-03 | AM | 8 | 8 (same) | 0.002 / 0.013 | jma 0.014; ncep 0.002; ukmo 0.011; bom 0.009 | 23 of 1475 |
+| 2026-04 | season | 10 | 10 (same) | 0.002 / 0.012 | jma 0.017; ncep 0.000; ukmo 0.009; bom 0.008 | 13 of 1474 |
+| 2026-04 | AM | 10 | 10 (same) | 0.003 / 0.012 | jma 0.022; ncep 0.000; ukmo 0.011; bom 0.011 | 31 of 1475 |
+| 2026-05 | season | 10 | 10 (same) | 0.004 / 0.023 | jma 0.013; ncep 0.007; ukmo 0.017; bom 0.009 | 14 of 1474 |
+| 2026-05 | AM | 10 | 10 (same) | 0.006 / 0.021 | jma 0.016; ncep 0.010; ukmo 0.025; bom 0.011 | 29 of 1475 |
+
+- **No system changed screening.** The systems kept are the same in all 13 forecast targets; the 2 targets not listed (the FM of the April and May issues) are observed, not forecast.
+- **Size of the changes:**
+  - the multi-system probabilities move by 0.002 to 0.006 on average and by 0.023 at most;
+  - the lagged systems' own probabilities move by up to 0.025 on average;
+  - the most likely category changes in 13 to 38 of about 1,500 cells, where the probabilities were almost tied.
+- **NCEP in January and April changes by exactly 0.000.** Its window keeps every member, and the same seed draws the same subsets.
+
 ### Size of the state and of the monthly downloads
 
 - **Seed:** 69 state paths, 1.316 GB, plus the published tree (9.8 MB).
@@ -181,7 +290,7 @@ With the saved catalogue of 2026-12-30:
 
 Checked section by section against "Monthly forecast updates", "System architecture and deployment", "Packages, file formats and caching" and "Build order and safeguards". The other sections describe the models and the site, which phase 8 does not change.
 
-1. **The workflow runs every month, not only January to May.** The start months come from `config/seasons.yaml`, so a workflow fixed to January to May would hard-code Belg. In any other month the run finds no issue and stops after installing. The forecasts are the same.
+1. **The workflow runs every month, not only January to May, and on the 11th, 13th and 15th.** The start months come from `config/seasons.yaml`, so a workflow fixed to January to May would hard-code Belg. In any other month the run finds no issue and stops after installing. The 13th and the 15th retry an issue that waited for a late system (question 2); an issue already complete is skipped. The methodology now says so, with the mark of awaiting review.
 2. **The hindcast cache does not persist on the runner.** The methodology says unchanged folds "come from the cache in seconds". On the runner every fold is refitted, because `outputs/hindcast` (536 MB) is not in the state. The results are the same (section 3). On this laptop one issue took 178 s; the runner's time is not yet measured.
 3. **Stores are rewritten and uploaded whole.** The methodology says "only the new month is appended". The new data downloaded is only the new month. But the changed stores are rewritten and pushed whole: a C3S store is about 26 MB, so about 260 MB per issue.
 4. **Each run downloads the state from R2.** "Nothing is downloaded twice" holds for the sources. The runner starts empty, so it pulls about 270 MB from R2 each run. R2 doesn't charge for data leaving it.
@@ -189,24 +298,37 @@ Checked section by section against "Monthly forecast updates", "System architect
 6. **"The previous forecast stays published until the new one is complete":**
    - a new issue appears only when `catalog.json` is pushed, after its folders;
    - a republished demonstration is overwritten file by file, with stale files removed last;
-   - for a forecast made without one of the systems, see question 2.
+   - until the 15th, an issue missing a system is not published. On the 15th it is published without that system, which is a narrower reading of "complete" (question 2).
 
 ## 5. Open questions
 
-1. **One bucket or two.**
-   - Public access on R2 applies to a whole bucket. With one bucket, `state/` (1.3 GB of derived stores and receipts) is as public as `published/`. It holds no secret, but anyone could download it repeatedly.
-   - My suggestion: a second, public bucket for `published/` only, with the state bucket kept private. That means one more variable (`R2_PUBLIC_BUCKET`) and a small code change.
-   - I did not make the change, because it changes your setup steps.
-2. **A system late on the 11th.**
-   - Now: the multi-system mean is published from the systems that have the year. Each missing system is recorded as "no forecast for 2027" in the metadata.
-   - The alternatives:
-     - publish only when every screened system is in;
-     - publish now and rerun a few days later.
-3. **A centre changing system.** A new version needs its own hindcast download and refit. Now the run uses the configured version while the catalogue still offers it, and logs a note. If that version is no longer offered, the system is skipped.
-4. **Still open from phase 7:**
-   - the JMA lag (question 10): whether its 155 real-time members start over a longer lag than the hindcast's 10;
-   - the approval of the ADM2 download.
-   - The screenshot test in CI was to move here once a scheduled run publishes; it waits for the first real run.
+You asked me on 2027-01-02 to suggest answers to the open questions and to implement them. Each answer below is my proposal, implemented at your request and **awaiting your review**. Each is in `docs/methodology.md` with that mark, and under Open decisions as an unchecked item until you confirm it.
+
+1. **Two buckets.**
+   - The state is in a private bucket (`R2_BUCKET`) and the published forecasts are at the root of a public one (`R2_PUBLIC_BUCKET`).
+   - Render's key reads the public bucket only, so the API can't see the state.
+   - Cost: one more bucket and one more secret. The setup steps in `docs/deployment.md` are rewritten.
+2. **A system late on the 11th: wait until the 15th, then publish with the systems present.**
+   - The run on the 11th publishes an issue only if every configured system has the year. Otherwise the previous forecast stays, and the 13th and 15th try again.
+   - The 15th publishes with the systems present, and the missing ones are listed in the forecast's metadata and on the run page.
+   - Why: on a normal month every system is out by the 10th, so the 11th publishes. Waiting a few days keeps the forecast that was screened and scored. A centre that stops altogether doesn't block the issue for good.
+   - A manual run can still publish at once (`publish_incomplete`).
+3. **A centre changing system: report, never follow automatically.**
+   - The configured version is used while the catalogue offers it. Any other version a centre offers is a warning on the run page, along with a system not offered.
+   - Why: a new version needs its own hindcast download (which needs your approval) and its own calibration, so it is a decision.
+   - Until then, a centre that no longer offers the configured version is left out, as in question 2.
+4. **JMA, and every lagged ensemble: draw only from real-time members started within the hindcast's lags.**
+   - I checked the start dates in the GRIB files (section 3). JMA's hindcast members start on two days, 5 and 20 days before the nominal start in January, with 5 members each. Its real-time members start on every one of the 30 days before it, 155 in all. So a random subset mixed start dates the hindcast never had, the freshest included.
+   - The UK Met Office, NCEP and BoM differ in the same way, less.
+   - Now only real-time members whose lag lies within the hindcast members' lowest and highest lag are drawn from, for example 80 of JMA's 155 in January. A burst ensemble keeps every member.
+   - In January, JMA's kept members have a mean lag of 12.5 days, the same as its hindcast, against 15.0 for all 155. Across the lagged systems the kept members' mean lag is within 1.3 days of the hindcast's; before, it was up to 4.3 days off (section 3).
+   - I did not try to match the exact two-day pattern. For the February start the real-time members only go back 10 days while the hindcast goes back 16, so an exact match isn't possible there.
+5. **ADM2 approval.** Only you can give it. My suggestion is to approve it:
+   - the file is already downloaded and used only to build the regime mask for reporting skill;
+   - its licence is ODbL, like ADM0;
+   - the scheduled run doesn't read it.
+   Nothing changed.
+6. **Site check: after every run that publishes.** A second job builds the site from the public bucket, as Vercel does, starts the API on R2, and runs the Playwright checks. The screenshots are kept with the run. It waits for the repository variable `R2_PUBLIC_URL`, so it first runs after your setup.
 
 ## 6. Not done
 
@@ -217,3 +339,5 @@ Checked section by section against "Monthly forecast updates", "System architect
 - **Not tested:** `render.yaml` has not been tried on Render, including whether Render accepts `PYTHON_VERSION: "3.12"` without a patch number. The runner's run time and memory are not measured.
 - **Catalogue fetch:** the run still fetches the public CDS catalogue: a metadata GET, not a queued request.
 - **"Issued":** the status stays switched off.
+- **Not run on GitHub:** the waiting rule, the GitHub run summary and the site-check job. The pure parts are tested; each job needs your setup to run for real.
+- **The seed's published tree:** it now holds the 2026 demonstrations republished with the lag rule.

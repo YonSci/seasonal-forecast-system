@@ -77,7 +77,7 @@ The total is about 1.4 GB. "Checked" means the size was read from the server's r
 
 ## 8. The monthly downloads of the scheduled run (decision of 2027-01-02, phase 8)
 
-Approved "written up first": nothing in this section is downloaded until this section has been read. The scheduled run (`python -m seasonal.pipeline.scheduled`, run by `.github/workflows/monthly_forecast.yml` on the 11th of each month) makes these requests for each issue, and nothing else. It starts from an empty runner, so a file is fetched again only when the run itself needs it; a year a store already holds is never requested again.
+Approved "written up first": nothing in this section is downloaded until this section has been read. The scheduled run (`python -m seasonal.pipeline.scheduled`, run by `.github/workflows/monthly_forecast.yml` on the 11th of each month, with retries on the 13th and 15th for a system that is late) makes these requests for each issue, and nothing else. It starts from an empty runner, so a file is fetched again only when the run itself needs it. A year a store already holds is never requested again, so a retry requests only the systems still missing, and an issue already complete requests nothing.
 
 **C3S real-time rainfall**
 - **Source, variable, product, format, area and members:** as section 6.

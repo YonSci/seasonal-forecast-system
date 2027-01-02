@@ -27,6 +27,8 @@ from __future__ import annotations
 
 import argparse
 import calendar
+import datetime as dt
+import functools
 import json
 import shutil
 from pathlib import Path
@@ -186,6 +188,91 @@ def _open(path: Path) -> xr.Dataset:
     )
 
 
+LAG = "start_lag_days"  # each member's true start, in days before the nominal start
+
+
+def member_starts(path: Path) -> list[tuple[int, int, int, int]]:
+    st = path.stat()
+    return _member_starts(str(path), st.st_size, st.st_mtime_ns)
+
+
+@functools.lru_cache(maxsize=8)
+def _member_starts(name: str, size: int, mtime: int) -> list[tuple[int, int, int, int]]:
+    """(nominal start, true start, member, lead) of every message, the dates as
+    YYYYMMDD. cfgrib keeps only the nominal start of a lagged ensemble, so the
+    true start dates are read with ecCodes; a file without ``indexingDate`` has
+    every member started on its nominal date."""
+    import eccodes
+
+    out = []
+    with open(name, "rb") as f:
+        while (gid := eccodes.codes_grib_new_from_file(f)) is not None:
+            try:
+                start = int(eccodes.codes_get(gid, "dataDate"))
+                nominal = (
+                    int(eccodes.codes_get(gid, "indexingDate"))
+                    if eccodes.codes_is_defined(gid, "indexingDate")
+                    else start
+                )
+                out.append(
+                    (
+                        nominal,
+                        start,
+                        int(eccodes.codes_get(gid, "number")),
+                        int(eccodes.codes_get(gid, "forecastMonth")),
+                    )
+                )
+            finally:
+                eccodes.codes_release(gid)
+    return out
+
+
+def _date(yyyymmdd: int) -> dt.date:
+    return dt.date(yyyymmdd // 10000, yyyymmdd // 100 % 100, yyyymmdd % 100)
+
+
+def lag_table(
+    messages: list[tuple[int, int, int, int]], start_month: int
+) -> dict[tuple[int, int], int]:
+    """(year, member) to the member's start lag in days, for one start month.
+    A member must have one true start over all its leads."""
+    table: dict[tuple[int, int], int] = {}
+    for nominal, start, number, _lead in messages:
+        if nominal // 100 % 100 != start_month:
+            continue
+        key = (nominal // 10000, number)
+        lag = (_date(nominal) - _date(start)).days
+        if table.setdefault(key, lag) != lag:
+            raise ValueError(f"year {key[0]} member {number} has several start dates")
+    return table
+
+
+def lag_array(table: dict[tuple[int, int], int], da: xr.DataArray) -> xr.DataArray:
+    """The lags as (year, member), NaN where the store has no member; every
+    member with rainfall must have a lag, and no empty member may have one."""
+    years = da["year"].values.astype(int)
+    members = da["member"].values.astype(int)
+    out = np.full((len(years), len(members)), np.nan, dtype="float32")
+    for i, y in enumerate(years):
+        for j, m in enumerate(members):
+            if (int(y), int(m)) in table:
+                out[i, j] = table[(int(y), int(m))]
+    filled = np.isfinite(da.isel(lead=0)).any(("lat", "lon")).values
+    if not np.array_equal(filled, np.isfinite(out)):
+        bad = [
+            (int(years[i]), int(members[j]))
+            for i, j in zip(*np.nonzero(filled != np.isfinite(out)), strict=True)
+        ]
+        raise ValueError(f"members with rainfall and start dates differ: {bad[:5]}")
+    lags = xr.DataArray(
+        out,
+        dims=("year", "member"),
+        coords={"year": da["year"], "member": da["member"]},
+    )
+    lags.attrs = {"units": "days before the nominal start"}
+    return lags
+
+
 def check_members(
     found: dict[int, int], receipts: list[dict], start_month: int
 ) -> None:
@@ -292,6 +379,11 @@ def ingest_one(
     ds[variable].attrs = {
         "units": "mm per month" if variable == "rainfall" else "K",
     }
+    if variable == "rainfall":
+        table: dict[tuple[int, int], int] = {}
+        for path in files:
+            table.update(lag_table(member_starts(path), start_month))
+        ds[LAG] = lag_array(table, da)
     ds.attrs = {
         "dataset": "seasonal-monthly-single-levels",
         "originating_centre": sys_.centre,
@@ -324,12 +416,21 @@ def ingest_one(
 
 
 def add_year(
-    existing: xr.Dataset, part: xr.DataArray, name: str, receipt: dict
+    existing: xr.Dataset,
+    part: xr.DataArray,
+    name: str,
+    receipt: dict,
+    lags: dict[tuple[int, int], int],
 ) -> xr.Dataset:
     """The store with the years of one new rainfall file added (part: year,
     member, lead, lat, lon in mm on the analysis grid). The hindcast files the
     store was built from are not needed: the store is the record of them, and
     its list of source files is kept and extended (decision of 2027-01-02)."""
+    if LAG not in existing:
+        raise ValueError(
+            "the store has no member start dates; rebuild it with "
+            "python -m seasonal.data.c3s"
+        )
     sources = json.loads(existing.attrs["source_files"])
     if name in sources:
         raise ValueError(f"{name} is already in the store")
@@ -352,6 +453,16 @@ def add_year(
     )
     ds = da.to_dataset(name="rainfall")
     ds["rainfall"].attrs = dict(existing["rainfall"].attrs)
+    ds[LAG] = lag_array(
+        {
+            **{
+                (int(y), int(m)): int(v)
+                for (y, m), v in existing[LAG].to_series().dropna().items()
+            },
+            **lags,
+        },
+        da,
+    )
     by_year = json.loads(existing.attrs["members_by_year"])
     by_year.update({str(y): n for y, n in found.items()})
     ds.attrs = {
@@ -390,7 +501,9 @@ def append_realtime(
         part = to_analysis_grid(to_rainfall_mm(part.load(), start_month), domain)
     finally:
         opened.close()
-    ds = add_year(existing, part, path.name, receipt)
+    ds = add_year(
+        existing, part, path.name, receipt, lag_table(member_starts(path), start_month)
+    )
     tmp = store.with_name(store.name + ".new")
     if tmp.exists():
         shutil.rmtree(tmp)
@@ -406,6 +519,7 @@ def ingest(
     season: config.Season,
     only: tuple[str, ...] = (),
     data_dir: Path | None = None,
+    variables_only: tuple[str, ...] = (),
 ) -> dict[str, int]:
     settings = config.c3s_settings()
     catalogues = sorted(c3s_dir(data_dir).glob("catalogue_*.json"))
@@ -415,6 +529,7 @@ def ingest(
         if only and sys_.key not in only:
             continue
         variables = ["rainfall"] + (["sst"] if sys_.key in settings.sst_systems else [])
+        variables = [v for v in variables if not variables_only or v in variables_only]
         for variable in variables:
             opened: dict[Path, xr.Dataset] = {}
             try:
@@ -451,12 +566,16 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument(
         "--system", action="append", help="limit to these keys of c3s.systems"
     )
+    parser.add_argument(
+        "--variable", action="append", choices=list(VARIABLES), help="limit to these"
+    )
     args = parser.parse_args(argv)
     config.load_env()
     counts = ingest(
         config.domain(args.domain),
         config.seasons()[args.season],
         tuple(args.system or ()),
+        variables_only=tuple(args.variable or ()),
     )
     print(f"c3s: {counts}")
 

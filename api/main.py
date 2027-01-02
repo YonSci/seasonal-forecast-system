@@ -21,9 +21,10 @@ Environment:
   ``local`` (the default) or ``r2`` (on Render, phase 8).
 - ``SEASONAL_DATA_DIR``: with ``local``, this project's data folder, holding
   ``outputs/published``. Required: the API does not guess a path.
-- ``R2_ACCOUNT_ID``, ``R2_ACCESS_KEY_ID``, ``R2_SECRET_ACCESS_KEY``, ``R2_BUCKET``:
-  with ``r2``, the bucket whose ``published/`` tree the pipeline writes. A
-  read-only key is enough. The catalogue is read again after a minute; a
+- ``R2_ACCOUNT_ID``, ``R2_ACCESS_KEY_ID``, ``R2_SECRET_ACCESS_KEY``,
+  ``R2_PUBLIC_BUCKET``: with ``r2``, the public bucket, whose root is the
+  published tree the pipeline writes. A read-only key for that bucket alone
+  is enough; the API never sees the private state bucket. The catalogue is read again after a minute; a
   forecast's files are kept until the catalogue changes.
 - ``SEASONAL_API_CORS_ORIGINS``: comma-separated origins allowed to call the API,
   such as the frontend's address. None when empty.
@@ -48,7 +49,12 @@ from fastapi.responses import Response
 
 DATA_DIR_VAR = "SEASONAL_DATA_DIR"
 SOURCE_VAR = "SEASONAL_API_SOURCE"
-R2_VARS = ("R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET")
+R2_VARS = (
+    "R2_ACCOUNT_ID",
+    "R2_ACCESS_KEY_ID",
+    "R2_SECRET_ACCESS_KEY",
+    "R2_PUBLIC_BUCKET",
+)
 CATALOG_SECONDS = 60
 CORS_VAR = "SEASONAL_API_CORS_ORIGINS"
 CACHE = "public, max-age=300"
@@ -116,7 +122,7 @@ def _r2_filesystem():
 
 
 def _r2_path(rel: str) -> str:
-    return f"{os.environ['R2_BUCKET'].strip()}/published/{rel}"
+    return f"{os.environ['R2_PUBLIC_BUCKET'].strip().rstrip('/')}/{rel}"
 
 
 def _empty_catalog() -> dict[str, Any]:

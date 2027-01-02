@@ -36,7 +36,7 @@ import numpy as np
 import xarray as xr
 
 from seasonal import config
-from seasonal.data.c3s import open_c3s, store_path
+from seasonal.data.c3s import LAG, open_c3s, store_path
 from seasonal.models import calibration as cal
 from seasonal.models import combine
 from seasonal.models import eof_baseline as eof
@@ -130,6 +130,30 @@ def hindcast_score(
     return float(country[name]), source
 
 
+def lag_window(
+    store: xr.Dataset, hindcast_years: np.ndarray, season_year: int
+) -> tuple[float, float, np.ndarray, int]:
+    """The hindcast members' start lags, lowest and highest, and which real-time
+    members start within them (proposed by Claude and implemented at the
+    user's request of 2027-01-02; awaiting review). A lagged ensemble (JMA,
+    NCEP, UK Met Office, BoM) starts its real-time members on more days than
+    its hindcast members: the calibration was fitted on the hindcast's lags,
+    so a member started earlier or later is left out. A burst ensemble has
+    every lag 0 and keeps every member. Returns (lo, hi, inside, n_realtime)."""
+    if LAG not in store:
+        raise ValueError(
+            "the store has no member start dates; rebuild it with "
+            "python -m seasonal.data.c3s --variable rainfall"
+        )
+    hind = store[LAG].sel(year=hindcast_years).values
+    hind = hind[np.isfinite(hind)]
+    lo, hi = float(hind.min()), float(hind.max())
+    new = store[LAG].sel(year=season_year).values
+    present = np.isfinite(new)
+    inside = present & (new >= lo) & (new <= hi)
+    return lo, hi, inside, int(present.sum())
+
+
 def forecast_issue(
     domain: config.Domain,
     season: config.Season,
@@ -187,6 +211,15 @@ def forecast_issue(
         new = forecast_members(
             store, parts.remaining_months, cells, np.array([season_year])
         )[0]
+        lo, hi, inside, n_all = lag_window(store, years, season_year)
+        if not inside.any():
+            records[key] = {
+                "used": False,
+                "why": f"no real-time member starts {lo:g} to {hi:g} days before "
+                "the nominal start, as the hindcast members do",
+            }
+            continue
+        new = np.where(inside[:, None], new, np.nan)
         rng = np.random.default_rng(
             draw_seed(settings.realtime_seed, key, season_year, start_month)
         )
@@ -211,6 +244,8 @@ def forecast_issue(
             "n_hindcast_years": len(years),
             "members_hindcast": rt.n_hindcast_members,
             "members_realtime": rt.n_realtime_members,
+            "members_realtime_all": n_all,
+            "start_lags_days": [lo, hi],
             "draws": rt.n_draws,
             "members_per_draw": rt.n_members_per_draw,
             "seed": draw_seed(settings.realtime_seed, key, season_year, start_month),
