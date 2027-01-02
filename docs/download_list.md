@@ -104,6 +104,27 @@ Approved "written up first": nothing in this section is downloaded until this se
 
 **Per issue, at most:** 10 C3S requests of about 2 MB in all, a few final CHIRPS files of about 5 MB each and at most three preliminary files of about 22 MB each.
 
+## 9. Predictor values for the scheduled run and ERSST for 1980 (approved 2027-01-02, phase 9)
+
+**Why:** the analogue years (methodology, Analogue years) need the predictor values of the issue's predictor month, and the scheduled run holds no predictor data of its own. The ENSO direction of 1981 needs Nino 3.4 for September to November 1980, before the ERSST download of section 2.
+
+**Monthly, for each issue** (`python -m seasonal.pipeline.scheduled`, step 2b):
+- **Months:** those the index table (`predictors/indices_monthly.parquet`, kept in the private state bucket) lacks, from its last month to the issue's predictor month (the month before the issue). Normally one month.
+- **ERSST v5:** the file of each such month, as section 2, from NOAA NCEI, no account: about 170 kB each. ERSST for a month is published in the first days of the next month, before the 11th. The ERSST store (about 19 MB) is kept in the state bucket and extended by these files.
+- **ERA5 monthly means:** `u_component_of_wind` at 200 and 850 hPa and `mean_sea_level_pressure`, over the area of section 3, for those months only: two Climate Data Store requests of about 1 to 2 MB, named `era5_pl_YYYYMM.grib` and `era5_sl_YYYYMM.grib` (with `-YYYYMM` for more than one month). The first ERA5T monthly means of a month appear about five days after it ends. ERA5T may later be revised by a little; the table keeps the values as first downloaded.
+- The table gains a row per month, computed with the definitions of `config/predictors.yaml`. Its earlier rows are never changed: they are the values the hindcasts used.
+- **A month not yet published** (an HTTP 404 from NOAA, or ERA5 not yet offering it): the table is not extended, and the forecast is published without analogue years, as before.
+
+**Once:** ERSST v5 for 1980-09, 1980-10 and 1980-11: three files of about 170 kB each, fetched on the laptop with `python -m seasonal.data.download ersst --first 1980-09 --last 1980-11`; the ERSST store and the index table are then rebuilt, and the analogue checks of the January to March issues rerun.
+
+## 10. Final CHIRPS for the scorecard run after the season (approved 2027-01-02, phase 9)
+
+**Why:** with the downloads of section 8 alone, the final CHIRPS of a season's last months arrives only at the next season's first issue: a Belg season would be scored about seven months after it ends (methodology, Public scorecard).
+
+**What:** one run a year per season, on the 16th of the second month after the season's last month (16 July for Belg), by `.github/workflows/monthly_forecast.yml` with `python -m seasonal.pipeline.scheduled --scorecard`:
+- **CHIRPS v3.0 final monthly:** the Africa monthly GeoTIFFs of section 1, about 5 MB each, from the month after the store's last month to the month before the run, stopping at the first month not yet published. For Belg that is normally April, May and June: three files, about 15 MB.
+- Nothing else: no C3S, ERSST or ERA5 request, and no forecast.
+
 ## Not in this list
 
 - C3S SST from systems other than ECMWF.

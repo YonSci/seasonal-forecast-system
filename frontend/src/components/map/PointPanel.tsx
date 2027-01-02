@@ -5,8 +5,15 @@
 import { useQuery } from "@tanstack/react-query";
 import { X } from "lucide-react";
 import { useLocale, useTranslations } from "next-intl";
+import { useId, useState } from "react";
 import { latitude, longitude, monthSpan, number } from "@/lib/format";
-import type { CatalogEntry, PointResponse } from "@/lib/types";
+import type {
+  CatalogEntry,
+  PointResponse,
+  PointValues,
+  ThresholdResponse,
+  Thresholds,
+} from "@/lib/types";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "") ?? "";
 
@@ -25,6 +32,120 @@ async function fetchPoint(entry: CatalogEntry, lat: number, lon: number): Promis
   return (await response.json()) as PointResponse;
 }
 
+async function fetchThreshold(
+  entry: CatalogEntry,
+  lat: number,
+  lon: number,
+  mm: number,
+  event: string,
+): Promise<ThresholdResponse> {
+  const url =
+    `${API_URL}/v1/forecasts/${entry.domain}/${entry.season}/${entry.issue}/${entry.target}` +
+    `/threshold?lat=${lat.toFixed(4)}&lon=${lon.toFixed(4)}&mm=${mm}&event=${event}`;
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  return (await response.json()) as ThresholdResponse;
+}
+
+/** The preset chances at the place, where the preset's own skill allows them. */
+function Presets({ thresholds, values }: { thresholds: Thresholds; values: PointValues }) {
+  const t = useTranslations("point");
+  const locale = useLocale();
+  const rows = Object.entries(thresholds.presets).map(([key, p]) => {
+    const chance = values[p.chance];
+    const amount = values[p.threshold_mm];
+    return (
+      <Row
+        key={key}
+        name={t(`presets.${key}`, { mm: amount == null ? "–" : number(amount, locale) })}
+        value={chance == null ? t("presetWithheld") : `${number(chance * 100, locale)}%`}
+      />
+    );
+  });
+  return (
+    <div className="mt-2 border-t border-border pt-2">
+      <p className="font-semibold">{t("presetsHeading")}</p>
+      <dl className="mt-1">{rows}</dl>
+    </div>
+  );
+}
+
+/** A custom amount: the API reads the chance from the stored parameters. */
+function CustomThreshold({ entry, lat, lon }: { entry: CatalogEntry; lat: number; lon: number }) {
+  const t = useTranslations("point");
+  const locale = useLocale();
+  const id = useId();
+  const [mm, setMm] = useState("");
+  const [event, setEvent] = useState<"below" | "above">("below");
+  const [asked, setAsked] = useState<{ mm: number; event: string } | null>(null);
+  const query = useQuery({
+    queryKey: ["threshold", entry.path, lat.toFixed(4), lon.toFixed(4), asked?.mm, asked?.event],
+    queryFn: () => fetchThreshold(entry, lat, lon, asked!.mm, asked!.event),
+    enabled: asked !== null && API_URL !== "",
+  });
+  let answer: React.ReactNode = null;
+  if (asked && query.isPending) answer = <p aria-live="polite">{t("loading")}</p>;
+  else if (asked && query.isError) answer = <p role="alert">{t("failed")}</p>;
+  else if (asked && query.data) {
+    const r = query.data;
+    const o = r.offered_mm;
+    if (r.chance !== null) {
+      answer = (
+        <p className="font-semibold" aria-live="polite">
+          {t(asked.event === "below" ? "customBelow" : "customAbove", {
+            chance: `${number(r.chance * 100, locale)}%`,
+            mm: number(asked.mm, locale),
+          })}
+        </p>
+      );
+    } else if (r.status === "threshold_too_rare" && o && o.lowest != null && o.highest != null) {
+      answer = <p>{t("customTooRare", { low: number(o.lowest, locale), high: number(o.highest, locale) })}</p>;
+    } else answer = <p>{t("customWithheld")}</p>;
+  }
+  return (
+    <form
+      className="mt-2 border-t border-border pt-2"
+      onSubmit={(e) => {
+        e.preventDefault();
+        const value = Number(mm);
+        if (Number.isFinite(value) && value >= 0) setAsked({ mm: value, event });
+      }}
+    >
+      <p className="font-semibold">{t("customHeading")}</p>
+      <div className="mt-1 flex flex-wrap items-end gap-2">
+        <label htmlFor={`${id}-event`} className="sr-only">
+          {t("customEvent")}
+        </label>
+        <select
+          id={`${id}-event`}
+          value={event}
+          onChange={(e) => setEvent(e.target.value as "below" | "above")}
+          className="rounded-md border border-border bg-surface px-2 py-1"
+        >
+          <option value="below">{t("customLess")}</option>
+          <option value="above">{t("customMore")}</option>
+        </select>
+        <label htmlFor={`${id}-mm`} className="sr-only">
+          {t("customAmount")}
+        </label>
+        <input
+          id={`${id}-mm`}
+          inputMode="decimal"
+          value={mm}
+          onChange={(e) => setMm(e.target.value)}
+          className="tabular w-24 rounded-md border border-border bg-surface px-2 py-1"
+          placeholder="mm"
+        />
+        <button type="submit" className="rounded-md border border-accent px-3 py-1 text-accent">
+          {t("customAsk")}
+        </button>
+      </div>
+      <div className="mt-2">{answer}</div>
+      <p className="mt-1 text-muted">{t("customNote")}</p>
+    </form>
+  );
+}
+
 function Row({ name, value }: { name: string; value: string }) {
   return (
     <div className="flex justify-between gap-4 py-1">
@@ -40,8 +161,10 @@ export function PointPanel({
   lon,
   preliminary = [],
   added = false,
+  thresholds,
   onClose,
 }: {
+  thresholds?: Thresholds; // a multi-system forecast: presets and the custom amount
   entry: CatalogEntry;
   lat: number;
   lon: number;
@@ -143,6 +266,8 @@ export function PointPanel({
             <Row name={t("range")} value={range} />
             <Row name={t(added ? "skillAdded" : "skill")} value={skill} />
           </dl>
+          {thresholds && <Presets thresholds={thresholds} values={v} />}
+          {thresholds && p.status === "forecast" && <CustomThreshold entry={entry} lat={lat} lon={lon} />}
         </>
       );
     }

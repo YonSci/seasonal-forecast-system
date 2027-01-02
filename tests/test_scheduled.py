@@ -4,6 +4,7 @@ Nothing here touches R2, the Climate Data Store or CHIRPS: R2 is a local
 folder through fsspec, and the downloads are planned, not made.
 """
 
+import datetime as dt
 import json
 import subprocess
 import sys
@@ -273,7 +274,12 @@ def test_the_state_is_this_projects_own_files(tmp_path):
     names = [p.name for p in paths]
     assert "c3s_ecmwf_rainfall_start01_ethiopia.zarr" in names
     assert not any("start02" in n for n in names)  # only the issue's start month
-    assert not any("era5" in n or "ersst" in n for n in names)
+    # the analogue years' predictor values and EOF hindcasts, never the ERA5 stores
+    assert "ersst_v5_monthly.zarr" in names and "indices_monthly.parquet" in names
+    assert not any(n.startswith("era5_") for n in names)
+    hindcasts = [p for p in paths if "eof_baseline" in p.parts]
+    assert {p.parts[-2] for p in hindcasts} == {"season", "FM", "AM"}
+    assert {p.name for p in hindcasts} == {"start01"}
     assert "geoBoundaries-ETH-ADM0.geojson" in names
     assert not any("ADM2" in n for n in names)  # its regime store is there instead
 
@@ -469,3 +475,186 @@ def test_points_of_attention_reach_the_github_run_page(tmp_path, monkeypatch, ca
         in summary.read_text()
     )
     assert output.read_text() == "published=true\n"
+
+
+# --- the predictor values of the analogue years (download list, section 9) ---
+
+
+def _ersst_month(folder, year, month, value):
+    lat = np.arange(-88.0, 89.0, 2.0)
+    lon = np.arange(0.0, 360.0, 2.0)
+    sst = np.full((1, 1, len(lat), len(lon)), value, dtype="float32")
+    sst += np.linspace(0, 1, len(lon), dtype="float32")  # boxes differ
+    ds = xr.Dataset(
+        {"sst": (("time", "lev", "lat", "lon"), sst)},
+        coords={
+            "time": ("time", [0.0], {"units": f"days since {year}-{month:02d}-01"}),
+            "lev": [0.0],
+            "lat": lat,
+            "lon": lon,
+        },
+    )
+    path = folder / f"ersst.v5.{year}{month:02d}.nc"
+    ds.to_netcdf(path, format="NETCDF3_CLASSIC", engine="netcdf4")
+    receipts = download.Receipts(folder)
+    receipts.add(path, {"bytes": path.stat().st_size, "sha256": download.sha256(path)})
+    return path
+
+
+def _era5_months(months, seed):
+    rng = np.random.default_rng(seed)
+    time = np.array([np.datetime64(m, "ns") for m in months])
+    lat = np.arange(-30, 50.01, 0.25)
+    lon = np.arange(-20, 110.01, 0.25)
+    u = xr.DataArray(
+        rng.normal(0, 5, (len(time), 2, len(lat), len(lon))).astype("float32"),
+        coords={"time": time, "level": [200, 850], "lat": lat, "lon": lon},
+        dims=("time", "level", "lat", "lon"),
+    )
+    return u, u.isel(level=0, drop=True) + 1e5
+
+
+@pytest.fixture
+def predictor_state(tmp_path, monkeypatch):
+    """An ERSST store and an index table to November 2026, as the state holds them."""
+    from seasonal.data import ersst
+    from seasonal.predictors import indices
+
+    monkeypatch.setenv("SEASONAL_DATA_DIR", str(tmp_path))
+    folder = tmp_path / "raw" / "ersst_v5"
+    folder.mkdir(parents=True)
+    for i, (y, m) in enumerate([(2026, 9), (2026, 10), (2026, 11)]):
+        _ersst_month(folder, y, m, 25.0 + i)
+    ersst.ingest(tmp_path)
+    u, msl = _era5_months(["2026-09", "2026-10", "2026-11"], 1)
+    defs = config.predictor_settings()["predictors"]
+    fields = {"ersst": ersst.open_ersst(tmp_path)["sst"], "era5_u": u, "era5_msl": msl}
+    table = indices.monthly_indices(defs, fields)
+    parquet, sidecar = indices.output_paths(tmp_path)
+    parquet.parent.mkdir(parents=True)
+    table.write_parquet(parquet)
+    sidecar.write_text("{}")
+    return tmp_path, folder, defs
+
+
+def test_the_predictor_month_is_the_months_the_table_lacks():
+    last = np.datetime64("2026-11", "M")
+    plan = scheduled.predictor_plan(last, ETHIOPIA, BELG, 2027, 1)
+    assert plan == [("2026", "12")]  # lag of one month
+    assert scheduled.predictor_plan(last, ETHIOPIA, BELG, 2027, 3) == [
+        ("2026", "12"),
+        ("2027", "01"),
+        ("2027", "02"),
+    ]
+    assert (
+        scheduled.predictor_plan(np.datetime64("2027-02", "M"), ETHIOPIA, BELG, 2027, 3)
+        == []
+    )
+
+
+def test_a_scheduled_run_adds_the_predictor_month_as_the_whole_table_would(
+    predictor_state, monkeypatch
+):
+    import polars as pl
+
+    from seasonal.data import era5, ersst
+    from seasonal.predictors import indices
+
+    base, folder, defs = predictor_state
+    asked = []
+
+    def fake_ersst(first, last, data_dir=None, workers=4):
+        asked.append(("ersst", first, last))
+        _ersst_month(folder, 2026, 12, 28.0)
+        return {"downloaded": 1, "kept": 0, "failed": 0}
+
+    dec_u, dec_msl = _era5_months(["2026-12"], 2)
+    files = {"pl": [base / "era5_pl_202612.grib"], "sl": [base / "era5_sl_202612.grib"]}
+
+    def fake_era5(first, last, area, data_dir=None):
+        asked.append(("era5", first, last))
+        return {"downloaded": 2, "kept": 0, "failed": 0, "files": files}
+
+    monkeypatch.setattr(download, "download_ersst", fake_ersst)
+    monkeypatch.setattr(download, "download_era5_months", fake_era5)
+    monkeypatch.setattr(
+        era5, "read_months", lambda paths, kind: dec_u if kind == "pl" else dec_msl
+    )
+    before = pl.read_parquet(indices.output_paths(base)[0])
+    out = scheduled.extend_predictors(ETHIOPIA, BELG, 2027, 1, base)
+    assert asked == [("ersst", "2026-12", "2026-12"), ("era5", "2026-12", "2026-12")]
+    assert out["added"] == ["2026-12"]
+    after = pl.read_parquet(indices.output_paths(base)[0])
+    assert after.head(3).equals(before)  # the hindcasts' rows are kept as they were
+    u, msl = _era5_months(["2026-09", "2026-10", "2026-11"], 1)
+    whole = indices.monthly_indices(
+        defs,
+        {
+            "ersst": ersst.open_ersst(base)["sst"],
+            "era5_u": xr.concat([u, dec_u], "time"),
+            "era5_msl": xr.concat([msl, dec_msl], "time"),
+        },
+    )
+    assert after.equals(whole)
+    info = json.loads(indices.output_paths(base)[1].read_text())
+    assert info["extended"][0]["months"] == ["2026-12"]
+    # a second run has nothing to add and downloads nothing
+    asked.clear()
+    assert scheduled.extend_predictors(ETHIOPIA, BELG, 2027, 1, base)["added"] == []
+    assert asked == []
+
+
+def test_a_predictor_month_not_yet_published_leaves_the_table_as_it_is(
+    predictor_state, monkeypatch
+):
+    import polars as pl
+
+    from seasonal.data import ersst
+    from seasonal.predictors import indices
+
+    base, _, _ = predictor_state
+    monkeypatch.setattr(
+        download,
+        "download_ersst",
+        lambda *a, **k: {"downloaded": 0, "kept": 0, "failed": 1},
+    )
+    before = pl.read_parquet(indices.output_paths(base)[0])
+    out = scheduled.extend_predictors(ETHIOPIA, BELG, 2027, 1, base)
+    assert out["not_yet"] == "ERSST 2026-12 to 2026-12" and out["added"] == []
+    assert pl.read_parquet(indices.output_paths(base)[0]).equals(before)
+    assert ersst.open_ersst(base).attrs["last_month"] == "2026-11"
+    record = {"published": ["season"], "predictors": out}
+    assert scheduled.attention(record) == [
+        "published without analogue years: ERSST 2026-12 to 2026-12 not yet published"
+    ]
+
+
+# --- the scorecard run after the season (download list, section 10) ---
+
+
+def test_the_scorecard_run_is_in_the_second_month_after_the_season():
+    assert scheduled.scorecard_month(BELG) == 7  # February to May
+    for s in config.seasons().values():  # from configuration, for every season
+        assert scheduled.scorecard_month(s) == (s.months[-1] + 1) % 12 + 1
+
+
+def test_the_scorecard_run_happens_only_in_its_month(monkeypatch, tmp_path):
+    monkeypatch.setenv("SEASONAL_DATA_DIR", str(tmp_path))
+    calls = []
+    monkeypatch.setattr(
+        scheduled,
+        "run_scorecard",
+        lambda domain, season, today, remote, plan_only=False: (
+            calls.append((domain.key, season.key, str(today)))
+            or {"domain": domain.key, "season": season.key, "issue": "scorecard"}
+        ),
+    )
+    monkeypatch.setattr(scheduled, "rebuild_site", lambda: "no deploy hook set")
+    argv = ["--scorecard", "--status", "demonstration", "--no-push"]
+    argv += ["--domain", "ethiopia", "--season", "belg"]
+    monkeypatch.setattr(scheduled, "today", lambda: dt.date(2027, 3, 16))
+    scheduled.main(argv)
+    assert calls == []  # March: no Belg scorecard run
+    monkeypatch.setattr(scheduled, "today", lambda: dt.date(2027, 7, 16))
+    scheduled.main(argv)
+    assert calls == [("ethiopia", "belg", "2027-07-16")]

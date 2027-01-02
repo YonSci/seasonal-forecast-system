@@ -36,10 +36,12 @@ export function sharePercent(share: number, locale: string): string | null {
   }).format(share);
 }
 
+/** A number at a fixed number of digits; one that rounds to zero carries no minus sign ("0.00", not "-0.00"). */
 export function number(value: number, locale: string, digits = 0): string {
   return new Intl.NumberFormat(locale + LATN, {
     maximumFractionDigits: digits,
     minimumFractionDigits: digits,
+    signDisplay: "negative",
   }).format(value);
 }
 

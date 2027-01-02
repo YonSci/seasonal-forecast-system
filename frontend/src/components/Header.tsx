@@ -122,6 +122,13 @@ export function Header({
           <a href={`${base}map/`} className="hover:text-accent" aria-current={onMap ? "page" : undefined}>
             {t("maps")}
           </a>
+          <a
+            href={`${base}scorecard/`}
+            className="hover:text-accent"
+            aria-current={/\/scorecard\/?$/.test(pathname ?? "") ? "page" : undefined}
+          >
+            {t("scorecard")}
+          </a>
           <a href={`${base}#method`} className="hover:text-accent">
             {t("method")}
           </a>

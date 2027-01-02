@@ -12,6 +12,9 @@ export const LAYER_ORDER = [
   "prob_near",
   "prob_above",
   "skill",
+  "threshold_dry_1_in_5",
+  "threshold_dry_1_in_10",
+  "threshold_wet_1_in_5",
 ] as const;
 
 // The whole season is shown first; sub-season targets follow in their order.

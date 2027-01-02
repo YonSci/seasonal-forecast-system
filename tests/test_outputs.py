@@ -151,7 +151,15 @@ def test_map_settings_follow_the_decisions():
         "prob_near",
         "prob_above",
         "skill",
+        "threshold_dry_1_in_5",
+        "threshold_dry_1_in_10",
+        "threshold_wet_1_in_5",
     }
+    # one preset layer per preset, each masked by its own skill (decision 2027-01-02)
+    presets = {p.key for p in config.threshold_settings().presets}
+    own = {k: v for k, v in s.layers.items() if v.mask == "own"}
+    assert {v.variable.removeprefix("chance_") for v in own.values()} == presets
+    assert all(v.masked_by_skill for v in own.values())
     assert s.layers["outlook"].variable == "percent_of_normal"
     brbg = ("#8c510a", "#bf812d", "#dfc27d", "#f6e8c3", "#f5f5f5")
     assert s.layers["outlook"].colours[:5] == brbg  # ColorBrewer BrBG

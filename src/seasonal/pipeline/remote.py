@@ -36,7 +36,11 @@ from seasonal.data import mask
 from seasonal.data.c3s import store_path as c3s_store_path
 from seasonal.data.chirps import prelim_store_path
 from seasonal.data.chirps import store_path as chirps_store_path
-from seasonal.data.download import c3s_dir, raw_dir
+from seasonal.data.download import ERA5_MONTHS_DIR, c3s_dir, raw_dir
+from seasonal.data.ersst import store_path as ersst_store_path
+from seasonal.data.targets import issue_parts, target_months
+from seasonal.outputs.publish import EOF_MODEL
+from seasonal.predictors import indices
 
 R2_VARS = (
     "R2_ACCOUNT_ID",
@@ -211,7 +215,52 @@ def state_paths(
         chirps_raw / "africa_monthly" / "receipts.json",
         chirps_raw / "prelim_global_monthly" / "receipts.json",
     ]
+    # the predictor values of the analogue years (download list, section 9)
+    paths += [
+        ersst_store_path(base),
+        *indices.output_paths(base),
+        raw_dir(base) / "ersst_v5" / "receipts.json",
+        raw_dir(base) / ERA5_MONTHS_DIR / "receipts.json",
+    ]
+    paths += [
+        eof_hindcast_dir(domain, season, target, m, base)
+        for m in months
+        for target in forecast_targets(season, m)
+    ]
     return paths
+
+
+EOF_HINDCAST = EOF_MODEL  # the analogue years' weights (methodology, Analogue years)
+
+
+def forecast_targets(season: config.Season, start_month: int) -> list[str]:
+    """The targets with months still to come at a start month."""
+    return [
+        key
+        for key, months in target_months(season).items()
+        if issue_parts(months, start_month)[1]
+    ]
+
+
+def eof_hindcast_dir(
+    domain: config.Domain,
+    season: config.Season,
+    target: str,
+    start_month: int,
+    data_dir: Path | None = None,
+) -> Path:
+    """The EOF baseline's hindcast of one target, with its cache of finished
+    years: kept in the state, so that a scheduled run reruns it in seconds."""
+    return (
+        (data_dir or config.data_dir())
+        / "outputs"
+        / "hindcast"
+        / EOF_HINDCAST
+        / domain.key
+        / season.key
+        / target
+        / f"start{start_month:02d}"
+    )
 
 
 def rel_state(path: Path, data_dir: Path | None = None) -> str:
@@ -277,6 +326,19 @@ def push_published_tree(remote: Remote, root: Path) -> int:
     for f in [root / "catalog.json", *sorted(root.glob("*/outline.geojson"))]:
         if f.is_file():
             n += remote.push(f, published_rel(f, root), CACHE_CHANGING)
+    for season_dir in sorted({p.parent for p in root.glob("*/*/scorecard_*.json")}):
+        n += push_scorecard(remote, season_dir, root)
+    return n
+
+
+def push_scorecard(remote: Remote, season_dir: Path, root: Path) -> int:
+    """A season's scorecard records and observed category maps (phase 9)."""
+    n = 0
+    for f in sorted(season_dir.glob("scorecard_*.json")):
+        n += remote.push(f, published_rel(f, root), CACHE_CHANGING)
+    observed = season_dir / "observed"
+    if observed.is_dir():
+        n += remote.push(observed, published_rel(observed, root), CACHE_CHANGING)
     return n
 
 

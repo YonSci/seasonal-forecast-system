@@ -12,6 +12,7 @@ import pytest
 from fastapi.testclient import TestClient
 from test_issues import march_issue
 from test_publish import issue_2004, sample, skill_score
+from test_thresholds import KEPT, multi_sample, publish_multi_sample
 
 from seasonal import config
 from seasonal.outputs import publish
@@ -69,6 +70,11 @@ def published(tmp_path_factory) -> Path:
     out = publish.published_dir(root, "dom", "test", "2004-04", "season")
     context |= {"kind": "observed", "start_month": 4, "issue": "2004-04"}
     publish.write_outputs(observed, out, config.map_settings(), context)
+
+    # a multi-system forecast with a measured part: the threshold parameters
+    publish_multi_sample(
+        publish.published_dir(root, "dom", "test", "2004-03", "season")
+    )
     publish.update_catalog(root)
     return data
 
@@ -95,6 +101,7 @@ def test_health_and_catalog(client, published):
     assert response.json() == stored
     assert [f["path"] for f in stored["forecasts"]] == [
         "dom/test/2004-01/season",
+        "dom/test/2004-03/season",
         "dom/test/2004-04/season",
     ]
     assert response.headers["cache-control"].startswith("public")
@@ -233,3 +240,106 @@ def test_point_of_an_observed_target(client, published):
     assert body["observed_category"] in publish.CATEGORIES
     assert set(body["values"]) == set(publish.OBSERVED_COLUMNS)
     assert body["values"]["observed_mm"] == row["observed_mm"]
+
+
+MULTI = "/v1/forecasts/dom/test/2004-03/season"
+
+
+def _multi_points(published: Path) -> pl.DataFrame:
+    return pl.read_parquet(
+        published / "outputs/published/dom/test/2004-03/season/points.parquet"
+    )
+
+
+def test_custom_threshold_is_the_pipeline_s_arithmetic(client, published):
+    """The API's plain-Python chance equals seasonal.models.thresholds at each cell."""
+    from seasonal.models import thresholds as th
+
+    issue, cells, _, _, _ = multi_sample()
+    c = np.stack([issue.systems[k].centre for k in KEPT])
+    w = np.stack([issue.systems[k].width for k in KEPT])
+    rows = _multi_points(published).filter(pl.col("status") == "forecast")
+    assert rows.height > 3
+    rows = rows.head(8)
+    index = {
+        (float(a), float(b)): i
+        for i, (a, b) in enumerate(zip(cells.lat, cells.lon, strict=True))
+    }
+    for row in rows.iter_rows(named=True):
+        mm = 0.5 * (row["percentile_10_mm"] + row["percentile_90_mm"])
+        i = index[(row["lat"], row["lon"])]
+        expected = th.chance_below(
+            c[:, i], w[:, i], np.array(mm), issue.known_mm[i]
+        ).mean()
+        for event in ("below", "above"):
+            body = client.get(
+                f"{MULTI}/threshold",
+                params={"lat": row["lat"], "lon": row["lon"], "mm": mm, "event": event},
+            ).json()
+            assert body["status"] == "forecast"
+            want = expected if event == "below" else 1 - expected
+            assert body["chance"] == pytest.approx(want, abs=1e-6)  # float32 parameters
+        assert body["offered_mm"]["lowest_percentile"] == 10
+
+
+def test_custom_threshold_refuses_amounts_rarer_than_once_in_ten_years(
+    client, published
+):
+    row = (
+        _multi_points(published)
+        .filter(pl.col("status") == "forecast")
+        .row(0, named=True)
+    )
+    for mm in (0.9 * row["percentile_10_mm"], 1.1 * row["percentile_90_mm"]):
+        body = client.get(
+            f"{MULTI}/threshold",
+            params={"lat": row["lat"], "lon": row["lon"], "mm": mm},
+        ).json()
+        assert body["status"] == "threshold_too_rare"
+        assert body["chance"] is None
+        assert body["offered_mm"]["lowest"] == row["percentile_10_mm"]
+
+
+def test_custom_threshold_is_withheld_where_the_forecast_is(client, published):
+    row = (
+        _multi_points(published)
+        .filter(pl.col("status") == "no_reliable_forecast")
+        .row(0, named=True)
+    )
+    mm = 0.5 * (row["percentile_10_mm"] + row["percentile_90_mm"])
+    body = client.get(
+        f"{MULTI}/threshold", params={"lat": row["lat"], "lon": row["lon"], "mm": mm}
+    ).json()
+    assert body["status"] == "no_reliable_forecast" and body["chance"] is None
+
+
+def test_custom_threshold_codes(client):
+    assert (
+        client.get(
+            f"{MULTI}/threshold",
+            params={"lat": 9, "lon": 40, "mm": 100, "event": "wet"},
+        ).status_code
+        == 422
+    )
+    # an observed target and a model without the parameters have no threshold
+    for base in ("/v1/forecasts/dom/test/2004-04/season", BASE):
+        r = client.get(f"{base}/threshold", params={"lat": 9, "lon": 40, "mm": 100})
+        assert (
+            r.status_code == 404 and r.json()["detail"] == "no_threshold_for_forecast"
+        )
+
+
+def test_point_shows_presets_but_not_the_distribution_parameters(client, published):
+    row = (
+        _multi_points(published)
+        .filter(pl.col("status") == "forecast")
+        .row(0, named=True)
+    )
+    body = client.get(
+        f"{MULTI}/point", params={"lat": row["lat"], "lon": row["lon"]}
+    ).json()
+    assert "chance_dry_1_in_5" in body["values"]
+    assert "threshold_dry_1_in_5_mm" in body["values"]
+    assert not any(
+        k.startswith(("centre_sqrt_", "width_sqrt_")) for k in body["values"]
+    )

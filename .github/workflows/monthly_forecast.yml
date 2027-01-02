@@ -9,10 +9,15 @@ name: monthly forecast
 # The run on the 11th waits for a system that is late; the runs on the 13th
 # and 15th try again, and the 15th (published.wait_for_systems_until_day)
 # publishes with the systems present. An issue already complete is skipped.
+# The run on the 16th is the scorecard run after a season (phase 9, download
+# list section 10): in the second month after a season's last month (July for
+# Belg) it fetches the final CHIRPS still missing and scores; in any other
+# month it does nothing.
 
 on:
   schedule:
     - cron: "0 6 11,13,15 * *"
+    - cron: "0 6 16 * *"
   workflow_dispatch:
     inputs:
       year:
@@ -35,6 +40,10 @@ on:
         description: "Rerun an issue already published with every system"
         type: boolean
         default: false
+      scorecard:
+        description: "The scorecard run instead of a forecast (with force: in any month)"
+        type: boolean
+        default: false
 
 # Never two runs at once: both would write the same stores on R2.
 concurrency:
@@ -47,7 +56,8 @@ permissions:
 jobs:
   forecast:
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    # the first issue of a year recomputes the EOF hindcasts of its targets
+    timeout-minutes: 360
     outputs:
       published: ${{ steps.run.outputs.published }}
     env:
@@ -84,8 +94,13 @@ jobs:
           PLAN: ${{ inputs.plan }}
           PUBLISH_INCOMPLETE: ${{ inputs.publish_incomplete }}
           FORCE: ${{ inputs.force }}
+          SCORECARD: ${{ inputs.scorecard }}
+          SCHEDULE: ${{ github.event.schedule }}
         run: |
           args=(--status demonstration)
+          if [ "$SCHEDULE" = "0 6 16 * *" ] || [ "$SCORECARD" = "true" ]; then
+            args+=(--scorecard)
+          fi
           if [ -n "$YEAR" ] || [ -n "$START_MONTH" ]; then
             args+=(--year "$YEAR" --start-month "$START_MONTH")
           fi

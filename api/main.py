@@ -14,6 +14,17 @@ Routes:
 - ``GET /v1/forecasts/{domain}/{season}/{issue}/{target}``: that forecast's metadata
 - ``GET /v1/forecasts/{domain}/{season}/{issue}/{target}/point?lat=&lon=``:
   the values of the grid cell holding the point
+- ``GET /v1/forecasts/{domain}/{season}/{issue}/{target}/threshold?lat=&lon=&mm=&event=``:
+  the chance that the target total at that cell falls below (or above) an
+  amount in millimetres, read from the distribution parameters the pipeline
+  stored there (methodology, Threshold chosen by the reader). This is
+  arithmetic on stored values, as the methodology says, not model
+  computation: the mean over the kept systems of each system's normal chance
+  in square-root rainfall, with the measured part added. Amounts rarer than
+  the stored bounds (the 10th and 90th percentiles) are refused with a code.
+- ``GET /v1/scorecard/{domain}/{season}/{record}``: the public scorecard,
+  ``issued`` or ``demonstration`` (the two records are never mixed), as the
+  pipeline wrote it
 
 Environment:
 
@@ -264,6 +275,46 @@ def get_forecast(domain: str, season: str, issue: str, target: str) -> ORJSONRes
     )
 
 
+THRESHOLD_EVENTS = ("below", "above")
+
+
+def normal_cdf(z: float) -> float:
+    return 0.5 * (1.0 + math.erf(z / math.sqrt(2.0)))
+
+
+def chance_below(row: dict[str, Any], custom: dict[str, Any], mm: float) -> float:
+    """The mean over the kept systems of each one's normal chance that the total
+    is below mm; the pipeline's seasonal.models.thresholds, in plain Python."""
+    known = row.get("observed_part_mm") if custom["observed_part"] else None
+    rest = mm - (known or 0.0)
+    chances = []
+    for key in custom["systems"]:
+        centre = row[custom["centre_prefix"] + key]
+        width = row[custom["width_prefix"] + key]
+        chances.append(
+            normal_cdf((math.sqrt(rest) - centre) / width) if rest > 0 else 0.0
+        )
+    return sum(chances) / len(chances)
+
+
+def _parameters(custom: dict[str, Any] | None) -> tuple[str, ...]:
+    if not custom:
+        return ()
+    return (custom["centre_prefix"], custom["width_prefix"])
+
+
+def _cell(entry: dict[str, Any], lat: float, lon: float):
+    meta = _read_json(forecast_file(entry, "metadata.json"))
+    c_lat, c_lon = cell_centre(meta["grid"], lat, lon)
+    row = point_row(
+        forecast_file(entry, meta["points"]),
+        c_lat,
+        c_lon,
+        meta["grid"]["resolution_deg"],
+    )
+    return meta, c_lat, c_lon, row
+
+
 @app.get("/v1/forecasts/{domain}/{season}/{issue}/{target}/point")
 def get_point(
     domain: str,
@@ -274,14 +325,7 @@ def get_point(
     lon: float = Query(ge=-180, le=180),
 ) -> ORJSONResponse:
     entry = forecast_entry(domain, season, issue, target)
-    meta = _read_json(forecast_file(entry, "metadata.json"))
-    c_lat, c_lon = cell_centre(meta["grid"], lat, lon)
-    row = point_row(
-        forecast_file(entry, meta["points"]),
-        c_lat,
-        c_lon,
-        meta["grid"]["resolution_deg"],
-    )
+    meta, c_lat, c_lon, row = _cell(entry, lat, lon)
     body: dict[str, Any] = {
         "domain": domain,
         "season": season,
@@ -301,5 +345,71 @@ def get_point(
         if "observed_category" in row:  # a target already complete at the issue
             body["observed_category"] = row.pop("observed_category")
         row.pop("lat"), row.pop("lon")
-        body["values"] = row
+        hidden = _parameters((meta.get("thresholds") or {}).get("custom"))
+        body["values"] = {k: v for k, v in row.items() if not k.startswith(hidden)}
     return ORJSONResponse(body, headers={"Cache-Control": CACHE})
+
+
+@app.get("/v1/forecasts/{domain}/{season}/{issue}/{target}/threshold")
+def get_threshold(
+    domain: str,
+    season: str,
+    issue: str,
+    target: str,
+    lat: float = Query(ge=-90, le=90),
+    lon: float = Query(ge=-180, le=180),
+    mm: float = Query(ge=0),
+    event: str = Query("below"),
+) -> ORJSONResponse:
+    if event not in THRESHOLD_EVENTS:
+        raise HTTPException(status_code=422, detail="event_not_known")
+    entry = forecast_entry(domain, season, issue, target)
+    meta, c_lat, c_lon, row = _cell(entry, lat, lon)
+    custom = (meta.get("thresholds") or {}).get("custom")
+    if not custom:  # an observed target, or a model without the parameters
+        raise HTTPException(status_code=404, detail="no_threshold_for_forecast")
+    body: dict[str, Any] = {
+        "domain": domain,
+        "season": season,
+        "issue": issue,
+        "target": target,
+        "status_of_forecast": meta["status"],
+        "query": {"lat": lat, "lon": lon, "mm": mm, "event": event},
+        "cell": {"lat": c_lat, "lon": c_lon},
+        "chance": None,
+    }
+    if row is None:
+        body["status"] = "outside_country"
+        return ORJSONResponse(body, headers={"Cache-Control": CACHE})
+    body["status"] = row["status"]
+    low, high = row[custom["lowest_mm"]], row[custom["highest_mm"]]
+    body["offered_mm"] = {
+        "lowest": low,
+        "highest": high,
+        "lowest_percentile": custom["lowest_percentile"],
+        "highest_percentile": custom["highest_percentile"],
+    }
+    if row["status"] != "forecast":
+        # outside the season, or no reliable forecast at the cell: withheld as
+        # the tercile chances are (proposed 2027-01-02; awaiting review)
+        return ORJSONResponse(body, headers={"Cache-Control": CACHE})
+    if low is None or high is None or not low <= mm <= high:
+        body["status"] = "threshold_too_rare"
+        return ORJSONResponse(body, headers={"Cache-Control": CACHE})
+    below = chance_below(row, custom, mm)
+    body["chance"] = below if event == "below" else 1.0 - below
+    return ORJSONResponse(body, headers={"Cache-Control": CACHE})
+
+
+SCORECARD_RECORDS = ("issued", "demonstration")
+
+
+@app.get("/v1/scorecard/{domain}/{season}/{record}")
+def get_scorecard(domain: str, season: str, record: str) -> ORJSONResponse:
+    if record not in SCORECARD_RECORDS:
+        raise HTTPException(status_code=404, detail="scorecard_not_found")
+    try:
+        path = local_file(f"{_safe(domain)}/{_safe(season)}/scorecard_{record}.json")
+    except HTTPException:
+        raise HTTPException(status_code=404, detail="scorecard_not_found") from None
+    return ORJSONResponse(_read_json(path), headers={"Cache-Control": CACHE})

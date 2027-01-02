@@ -384,6 +384,55 @@ def download_era5(
     return counts
 
 
+ERA5_MONTHS_DIR = "era5_monthly"
+
+
+def era5_month_file(kind: str, months: list[tuple[str, str]]) -> str:
+    """era5_<kind>_YYYYMM[-YYYYMM].grib: the scheduled run's months, named by
+    month so that a later month of the same year is a file of its own."""
+    first, last = "".join(months[0]), "".join(months[-1])
+    return (
+        f"era5_{kind}_{first}.grib"
+        if first == last
+        else f"era5_{kind}_{first}-{last}.grib"
+    )
+
+
+def download_era5_months(
+    first: str,
+    last: str,
+    area: dict,
+    data_dir: Path | None = None,
+    kinds: tuple[str, ...] = tuple(ERA5_DATASETS),
+) -> dict:
+    """ERA5 monthly means of a few months for the index table (download list,
+    section 9): one request per kind and year, into raw/era5_monthly/. Returns
+    the counts and the files by kind; a failed request (a month not yet
+    offered) is counted, never raised."""
+    folder = raw_dir(data_dir) / ERA5_MONTHS_DIR
+    folder.mkdir(parents=True, exist_ok=True)
+    receipts = Receipts(folder)
+    out: dict = {"downloaded": 0, "kept": 0, "failed": 0, "files": {}}
+    by_year: dict[str, list[tuple[str, str]]] = {}
+    for y, m in month_range(first, last):
+        by_year.setdefault(y, []).append((y, m))
+    for kind in kinds:
+        out["files"][kind] = []
+        for year, months in by_year.items():
+            dest = folder / era5_month_file(kind, months)
+            try:
+                result = _era5_one(
+                    kind, [year], [m for _, m in months], area, dest, receipts
+                )
+                out[result] += 1
+                out["files"][kind].append(dest)
+                print(f"{result} {dest.name}", flush=True)
+            except Exception as e:  # noqa: BLE001 - recorded; the caller decides
+                out["failed"] += 1
+                print(f"FAILED {dest.name}: {type(e).__name__}: {e}", flush=True)
+    return out
+
+
 # ---------------------------------------------------------------- C3S
 
 

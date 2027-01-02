@@ -86,3 +86,39 @@ def test_other_http_errors_are_not_retried(monkeypatch):
     monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
     with pytest.raises(urllib.error.HTTPError):
         download._open_politely(urllib.request.Request("https://example.invalid/x"))
+
+
+def test_era5_months_are_one_request_per_kind_and_year_named_by_month(
+    tmp_path, monkeypatch
+):
+    requests = []
+
+    def fake_one(kind, years, months, area, dest, receipts):
+        requests.append((kind, years, months, dest.name))
+        return "downloaded"
+
+    monkeypatch.setattr(download, "_era5_one", fake_one)
+    area = {"north": 50, "west": -20, "south": -30, "east": 110}
+    out = download.download_era5_months("2026-12", "2027-02", area, tmp_path)
+    assert requests == [
+        ("pl", ["2026"], ["12"], "era5_pl_202612.grib"),
+        ("pl", ["2027"], ["01", "02"], "era5_pl_202701-202702.grib"),
+        ("sl", ["2026"], ["12"], "era5_sl_202612.grib"),
+        ("sl", ["2027"], ["01", "02"], "era5_sl_202701-202702.grib"),
+    ]
+    assert out["failed"] == 0 and [p.name for p in out["files"]["sl"]] == [
+        "era5_sl_202612.grib",
+        "era5_sl_202701-202702.grib",
+    ]
+    # the laptop's ERA5 ingest never reads these files: they are not its yearly ones
+    assert all(p.parent.name == download.ERA5_MONTHS_DIR for p in out["files"]["pl"])
+
+
+def test_an_era5_month_not_yet_offered_is_counted_not_raised(tmp_path, monkeypatch):
+    def refused(*a, **k):
+        raise RuntimeError("the request is not valid")
+
+    monkeypatch.setattr(download, "_era5_one", refused)
+    area = {"north": 50, "west": -20, "south": -30, "east": 110}
+    out = download.download_era5_months("2026-12", "2026-12", area, tmp_path)
+    assert out["failed"] == 2 and out["files"] == {"pl": [], "sl": []}

@@ -41,4 +41,12 @@ uv run uvicorn api.main:app --port 8000 # the API: set SEASONAL_DATA_DIR and SEA
 cd frontend && npm run build && npm run serve   # the static site on port 3000
 ```
 
+The decision-support outputs (phase 9) come with the monthly run: its hindcast step also runs the threshold check of the multi-system model and, when the predictor index table exists, the analogue-year check. One of them alone, for one target and start month:
+
+```
+uv run python -m seasonal.validation.run_thresholds --domain ethiopia --season belg --target season --start-month 3
+uv run python -m seasonal.validation.run_analogues --domain ethiopia --season belg --target season --start-month 3 --workers 4
+uv run python -m seasonal.outputs.scorecard --domain ethiopia --season belg   # scores the published forecasts whose season is complete
+```
+
 `frontend/.env.example` lists the frontend's variables. With the three servers running, `npm run screenshots` takes the screenshots of the phase report (`PW_CHANNEL=msedge` uses the installed Edge).

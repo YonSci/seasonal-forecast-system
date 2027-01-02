@@ -20,7 +20,12 @@ open questions 4 and 5, answered 2026-12-30):
 - the EOF baseline: run_skill, which reuses the folds whose inputs and
   settings are unchanged (its cache fingerprint) and refits the rest;
 - the multi-system mean: the regression hindcast of every C3S system with a
-  system for the start month (seconds each), then the multi-system hindcast.
+  system for the start month (seconds each), then the multi-system hindcast
+  and the skill of the threshold presets (run_thresholds), which masks the
+  published preset maps;
+- the analogue years, with any model, where the predictor values are there:
+  the EOF baseline's hindcast, whose folds give the check its weights, then
+  the check (run_analogues), which labels the analogues.
 
 The scheduled run without the laptop is ``seasonal.pipeline.scheduled``, which
 calls run_issue. Forecasts are demonstrations until issued forecasts are
@@ -36,7 +41,14 @@ import time
 from seasonal import config
 from seasonal.data.targets import issue_parts, target_months
 from seasonal.outputs import publish
-from seasonal.validation import run_c3s, run_combined, run_skill
+from seasonal.predictors import indices
+from seasonal.validation import (
+    run_analogues,
+    run_c3s,
+    run_combined,
+    run_skill,
+    run_thresholds,
+)
 
 
 def plan(season: config.Season, start_month: int) -> dict[str, str]:
@@ -82,8 +94,17 @@ def run_hindcast(
             if start_month in sys_.systems:
                 run_c3s.main([*common, "--system", key, "--method", "regression"])
         run_combined.main([*common, "--kind", "multi"])
-        return
-    run_skill.main([*common, "--model", model, "--workers", str(workers)])
+        run_thresholds.main(common)
+    else:
+        run_skill.main([*common, "--model", model, "--workers", str(workers)])
+    # the analogue years take their weights from the EOF baseline, and need the
+    # predictor values (not yet in the scheduled run's state: phase 9 report)
+    if indices.output_paths()[0].is_file():
+        if model != publish.EOF_MODEL:
+            run_skill.main(
+                [*common, "--model", publish.EOF_MODEL, "--workers", str(workers)]
+            )
+        run_analogues.main([*common, "--workers", str(workers)])
 
 
 def run_issue(

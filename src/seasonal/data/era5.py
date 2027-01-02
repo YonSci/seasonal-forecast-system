@@ -89,6 +89,15 @@ def _read(path: Path, variable: str) -> xr.DataArray:
         ds.close()
 
 
+def read_months(paths: list[Path], kind: str) -> xr.DataArray:
+    """A few months of one kind, read as the stores are: the scheduled run's
+    files (raw/era5_monthly/), which never go into the stores (phase 9)."""
+    variable = KINDS[kind][0]
+    da = xr.concat([_read(p, variable) for p in paths], dim="time")
+    check_months(da["time"].values)
+    return da
+
+
 def check_months(times: np.ndarray) -> None:
     months = times.astype("datetime64[M]")
     expected = np.arange(months[0], months[-1] + np.timedelta64(1, "M"))

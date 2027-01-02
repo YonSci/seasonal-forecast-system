@@ -9,8 +9,10 @@ from seasonal import config
 from seasonal.predictors.indices import (
     box_mean,
     compute,
+    extend,
     max_latitude,
     monthly_indices,
+    new_rows,
     select_box,
 )
 
@@ -117,3 +119,48 @@ def test_every_configured_definition_computes():
     first = box_mean(sst, defs["wpg"]["first"], True)
     second = box_mean(sst, defs["wpg"]["second"], True)
     np.testing.assert_allclose(wpg.values, (first - second).values)
+
+
+def _fields(rng):
+    sst = _global(2.0, rng.normal(25, 1, (len(MONTHS), 89, 180)).astype("float32"))
+    lat = np.arange(-30, 50.01, 0.25)
+    lon = np.arange(-20, 110.01, 0.25)
+    u = xr.DataArray(
+        rng.normal(0, 5, (len(MONTHS), 2, len(lat), len(lon))).astype("float32"),
+        coords={"time": MONTHS, "level": [200, 850], "lat": lat, "lon": lon},
+        dims=("time", "level", "lat", "lon"),
+    )
+    return {"ersst": sst, "era5_u": u, "era5_msl": u.isel(level=0, drop=True) + 1e5}
+
+
+def test_a_new_month_is_the_row_the_whole_table_would_have():
+    defs = config.predictor_settings()["predictors"]
+    fields = _fields(np.random.default_rng(2))
+    # land in one SST cell of a box for every month: the sea cells are the record's
+    fields["ersst"][:, 44, 20] = np.nan
+    whole = monthly_indices(defs, fields)
+    last = MONTHS[-1:]
+    month_only = {
+        "ersst": fields["ersst"],  # the record up to the new month
+        "era5_u": fields["era5_u"].sel(time=last),
+        "era5_msl": fields["era5_msl"].sel(time=last),
+    }
+    rows = new_rows(defs, month_only, ["2001-02"])
+    assert rows.height == 1
+    assert rows.row(0) == whole.row(-1)
+    table = extend(whole.head(2), rows)
+    assert table.equals(whole)
+
+
+def test_the_table_is_extended_only_after_its_last_month_and_in_full():
+    defs = config.predictor_settings()["predictors"]
+    fields = _fields(np.random.default_rng(3))
+    whole = monthly_indices(defs, fields)
+    with pytest.raises(ValueError, match="without a gap"):
+        extend(whole.head(1), whole.tail(1))  # 2001-01 is missing
+    with pytest.raises(ValueError, match="not"):
+        new_rows(defs, fields, ["2001-03"])  # a month the fields do not hold
+    gap = dict(fields)
+    gap["era5_msl"] = fields["era5_msl"].sel(time=MONTHS[:2])
+    with pytest.raises(ValueError, match="missing predictor values"):
+        new_rows(defs, gap, ["2001-02"])

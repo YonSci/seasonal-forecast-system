@@ -3,11 +3,11 @@
 import dynamic from "next/dynamic";
 import { useLocale, useTranslations } from "next-intl";
 import { usePathname, useSearchParams } from "next/navigation";
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { LAYER_ORDER, WHOLE_SEASON } from "@/config/site";
 import { monthSpan, sharePercent } from "@/lib/format";
 import { isObserved, scoresAdded } from "@/lib/kind";
-import type { Published } from "@/lib/types";
+import type { ForecastMeta, Layer, Published } from "@/lib/types";
 import { CoordinateForm } from "./CoordinateForm";
 import { Legend } from "./Legend";
 import { PointPanel } from "./PointPanel";
@@ -21,6 +21,34 @@ function Loading() {
       {t("loading")}
     </div>
   );
+}
+
+/** The forecast's layers, then the maps of the analogue years shown (phase 9). */
+function mapLayers(meta: ForecastMeta): { layers: Record<string, Layer>; order: string[] } {
+  const layers: Record<string, Layer> = { ...meta.layers };
+  const order: string[] = LAYER_ORDER.filter((k) => k in meta.layers);
+  const a = meta.analogues;
+  if (a?.available) {
+    for (const y of a.shown) {
+      if (!y.pmtiles || !y.cog) continue;
+      const key = `analogue_${y.year}`;
+      layers[key] = {
+        variable: "percent_of_normal",
+        units: "percent",
+        cog: y.cog,
+        pmtiles: y.pmtiles,
+        breaks: a.breaks,
+        colours: a.colours,
+        masked_by_skill: false,
+        no_reliable_forecast_colour: meta.layers.outlook?.no_reliable_forecast_colour ?? "#C9CFCB",
+        min_zoom: y.min_zoom ?? 0,
+        max_zoom: y.max_zoom ?? 7,
+        tiles: 0,
+      };
+      order.push(key);
+    }
+  }
+  return { layers, order };
 }
 
 // Lazy-loaded so that the page content renders first (methodology, Frontend).
@@ -47,10 +75,9 @@ export function MapView({
   const current = forecasts.find((f) => f.entry.target === target)!;
   const meta = current.meta;
   const observed = isObserved(meta);
-  const layers = LAYER_ORDER.filter((k) => k in meta.layers);
-  const layer = layers.includes(params.get("layer") as (typeof layers)[number])
-    ? (params.get("layer") as string)
-    : layers[0];
+  const all = useMemo(() => mapLayers(meta), [meta]);
+  const layers = all.order;
+  const layer = layers.includes(params.get("layer") ?? "") ? (params.get("layer") as string) : layers[0];
 
   const choose = useCallback(
     (next: { target?: string; layer?: string }) => {
@@ -69,7 +96,23 @@ export function MapView({
     return isObserved({ kind }) ? t("targetObserved", { target: named }) : named;
   };
   // An observed target's only layer is its rainfall as a percent of normal.
-  const layerName = (k: string) => (observed && k === "outlook" ? t("layers.observed") : t(`layers.${k}`));
+  const analogueYear = (k: string) => (k.startsWith("analogue_") ? Number(k.slice(9)) : null);
+  const layerName = (k: string) => {
+    const year = analogueYear(k);
+    if (year !== null) return t("layers.analogue", { year });
+    return observed && k === "outlook" ? t("layers.observed") : t(`layers.${k}`);
+  };
+  const preset = meta.thresholds?.presets[layer.replace(/^threshold_/, "")];
+  const caption =
+    analogueYear(layer) !== null
+      ? t("legend.analogue", { year: analogueYear(layer)! })
+      : preset
+        ? t(`legend.${layer}`, {
+            chance: sharePercent(preset.climatological_chance, locale) ?? "",
+            first: meta.thresholds!.percentiles_of[0],
+            last: meta.thresholds!.percentiles_of[1],
+          })
+        : undefined;
   const s = meta.category_shares;
   const description = observed
     ? t("descriptionObserved", { country: countryName })
@@ -132,6 +175,8 @@ export function MapView({
           ) : (
             <ForecastMap
               meta={meta}
+              layers={all.layers}
+              order={all.order}
               folderUrl={`${PUBLISHED_URL}/${current.entry.path}`}
               outlineUrl={outline ? `${PUBLISHED_URL}/${outline}` : null}
               layer={layer}
@@ -147,7 +192,8 @@ export function MapView({
       <aside className="flex flex-col gap-4">
         <Legend
           layerKey={layer}
-          layer={meta.layers[layer]}
+          layer={all.layers[layer]}
+          caption={caption}
           observed={observed}
           added={scoresAdded(meta)}
         />
@@ -158,6 +204,7 @@ export function MapView({
             lat={picked.lat}
             lon={picked.lon}
             preliminary={meta.preliminary_months}
+            thresholds={meta.thresholds}
             added={scoresAdded(meta)}
             onClose={() => setPicked(null)}
           />

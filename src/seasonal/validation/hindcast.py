@@ -168,6 +168,12 @@ def to_dataset(
         }
     )
     ds["observed_category"].attrs["flag_meanings"] = "0 below, 1 near, 2 above normal"
+    if all("centre_remaining" in results[int(y)] for y in years):
+        # the centre of the months forecast, before the observed part is added:
+        # what a chance for any threshold is read from (phase 9)
+        ds["centre_remaining_sqrt"] = grid(
+            np.stack([results[int(y)]["centre_remaining"] for y in years])
+        )
     if known_mm is not None:
         ds["known_mm"] = grid(known_mm)
     return ds.astype("float32")

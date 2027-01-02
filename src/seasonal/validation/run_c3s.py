@@ -105,6 +105,7 @@ def _one_year(
     c = cal.calibrate_held_out(years, members, mm, y, nb, method, known)
     return {
         "centre": c.centre if known is None else np.sqrt(c.median_mm),
+        "centre_remaining": c.centre,  # of the months forecast, for thresholds
         "width": c.width,
         "bounds_mm": c.bounds_mm,
         "probabilities": c.probabilities,

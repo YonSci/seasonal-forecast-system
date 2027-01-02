@@ -174,7 +174,9 @@ def test_outputs_metadata_points_and_catalog(tmp_path):
     }
     meta = publish.write_outputs(fields, out, maps, context)
     names = {p.name for p in out.iterdir()}
-    for key in maps.layers:
+    tercile_layers = [k for k, v in maps.layers.items() if v.mask == "terciles"]
+    assert set(meta["layers"]) == set(tercile_layers)  # no threshold presets here
+    for key in tercile_layers:
         assert {f"{key}.tif", f"{key}.pmtiles"} <= names
         assert meta["layers"][key]["max_zoom"] == maps.max_zoom
     assert {"status.tif", "status.geojson", "points.parquet", "metadata.json"} <= names

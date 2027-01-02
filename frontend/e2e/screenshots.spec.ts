@@ -52,7 +52,9 @@ async function setTheme(page: Page, theme: "light" | "dark") {
  */
 async function mapShot(page: Page, name: string, panel = false) {
   await page.screenshot({ path: `${FIGURES}/${name}.png` });
-  if (panel) await page.locator("aside").screenshot({ path: `${FIGURES}/${name}_panel.png` });
+  // the sticky header would be drawn over the panel where the capture scrolls
+  const style = "header { position: static !important; }";
+  if (panel) await page.locator("aside").screenshot({ path: `${FIGURES}/${name}_panel.png`, style });
 }
 
 async function mapIdle(page: Page) {
@@ -205,5 +207,107 @@ test("a forecast with preliminary rainfall says so", async ({ page, request }, i
   await expect(panel).toContainText("is a first estimate and may change.", { timeout: 30_000 });
   await mapIdle(page);
   await mapShot(page, `site_map_${info.project.name}_preliminary`, true);
+  expect(errors).toEqual([]);
+});
+
+// Phase 9: the chance of a dry or wet season, the analogue years and the scorecard.
+
+test("map page: the chance of a dry season and an amount of one's own", async ({ page, request }, info) => {
+  const errors = watchErrors(page);
+  const season = (await latest(request)).find((e) => e.target === "season")!;
+  const base = `${API}/v1/forecasts/${season.domain}/${season.season}/${season.issue}/${season.target}`;
+  const meta = await (await request.get(base)).json();
+  test.skip(!meta.thresholds, "the latest whole-season target carries no threshold chances");
+  await setTheme(page, "light");
+  await page.goto(MAP);
+  await mapIdle(page);
+  const shot = (name: string, panel = false) => mapShot(page, `site_map_${info.project.name}_${name}`, panel);
+  for (const key of ["dry_1_in_5", "wet_1_in_5"]) {
+    await page.getByRole("radio", { name: key === "dry_1_in_5" ? "Chance of a 1-in-5 dry season" : "Chance of a 1-in-5 wet season" }).click();
+    await expect(page).toHaveURL(new RegExp(`layer=threshold_${key}`));
+    await mapIdle(page);
+    await shot(`threshold_${key}`);
+  }
+
+  // tap Addis Ababa, then ask for an amount in the middle of the amounts offered there
+  await page.getByRole("radio", { name: "Chance of a 1-in-5 dry season" }).click();
+  await mapIdle(page);
+  await page.getByTestId("forecast-map").click({ position: await pixelOf(page, ADDIS) });
+  const panel = page.getByRole("region", { name: /^At / });
+  await expect(panel).toContainText("Chance of a dry or wet season", { timeout: 30_000 });
+  const offered = (await (await request.get(`${base}/threshold`, { params: { ...ADDIS, mm: 0 } })).json()).offered_mm;
+  const mm = Math.round((offered.lowest + offered.highest) / 2);
+  const answer = await (await request.get(`${base}/threshold`, { params: { ...ADDIS, mm, event: "below" } })).json();
+  await panel.getByLabel("Amount in millimetres").fill(String(mm));
+  await panel.getByRole("button", { name: "Show the chance" }).click();
+  if (answer.chance !== null) {
+    // the panel shows the API's chance: the stored parameters, read and not recomputed
+    await expect(panel).toContainText(`Chance of less than ${mm} mm: ${Math.round(answer.chance * 100)}%`, { timeout: 30_000 });
+  } else {
+    await expect(panel).toContainText("No chance can be given here.", { timeout: 30_000 });
+  }
+  await mapIdle(page);
+  await shot("threshold_point", true);
+  expect(errors).toEqual([]);
+});
+
+test("home page: years like this one, and one of them on the map", async ({ page, request }, info) => {
+  const errors = watchErrors(page);
+  const season = (await latest(request)).find((e) => e.target === "season")!;
+  const meta = await (await request.get(`${API}/v1/forecasts/${season.domain}/${season.season}/${season.issue}/${season.target}`)).json();
+  test.skip(!meta.analogues?.available, "the latest whole-season target shows no analogue years");
+  await setTheme(page, "light");
+  await page.goto(HOME);
+  const section = page.locator("section#analogues");
+  await expect(section.getByRole("heading")).toHaveText("Years like this one");
+  for (const y of meta.analogues.shown) await expect(section).toContainText(`${y.year}: `);
+  if (meta.analogues.label === "illustration_only") await expect(section).toContainText("Illustration only");
+  await section.screenshot({ path: `${FIGURES}/site_home_${info.project.name}_analogues.png` });
+  const first = meta.analogues.shown[0].year;
+  await section.getByRole("link", { name: `Map of ${first}` }).click();
+  await expect(page).toHaveURL(new RegExp(`layer=analogue_${first}`));
+  await mapIdle(page);
+  await expect(page.getByRole("radio", { name: `Rainfall in ${first}` })).toHaveAttribute("aria-checked", "true");
+  await mapShot(page, `site_map_${info.project.name}_analogue_${first}`);
+  expect(errors).toEqual([]);
+});
+
+test("scorecard page", async ({ page, request }, info) => {
+  const errors = watchErrors(page);
+  type Scored = { scores: { scored: boolean }; observed?: { category_pmtiles: string } };
+  const demo = (await (await request.get(`${API}/v1/scorecard/ethiopia/belg/demonstration`)).json()) as {
+    entries: Scored[];
+  };
+  const answer = await request.get(`${API}/v1/scorecard/ethiopia/belg/issued`);
+  const issued = answer.ok() ? ((await answer.json()) as { entries: Scored[] }).entries : [];
+  const scored = demo.entries.filter((e) => e.scores.scored);
+  test.skip(scored.length === 0, "no demonstration has been scored yet");
+  await setTheme(page, "light");
+  await page.goto("/en/ethiopia/belg/scorecard/");
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("Scorecard");
+  if (issued.length === 0) await expect(page.getByText("No issued forecast has been scored yet.")).toBeVisible();
+  await expect(page.getByText("Demonstrations, not issued")).toBeVisible();
+  // one table row per scored demonstration
+  await expect(page.locator("table").first().locator("tbody tr")).toHaveCount(scored.length);
+  // the forecast beside what happened: two maps, the pair chosen from the menu
+  const maps = page.getByTestId("forecast-map");
+  await expect(maps).toHaveCount(2);
+  const idle = async () => {
+    for (const i of [0, 1]) await expect(maps.nth(i)).toHaveAttribute("data-map-state", "idle", { timeout: 30_000 });
+  };
+  await idle();
+  await page.screenshot({ path: `${FIGURES}/site_scorecard_${info.project.name}.png`, fullPage: true });
+  // the last pair of the menu: its own category map is read, not the first one's
+  const pairs = scored.filter((e) => e.observed?.category_pmtiles);
+  const last = pairs.at(-1)!.observed!.category_pmtiles;
+  const read = page.waitForRequest((r) => r.url().includes(`/${last}`));
+  await page.getByLabel("Forecast", { exact: true }).selectOption({ index: pairs.length - 1 });
+  await read;
+  await idle();
+  const pair = page.locator("h3", { hasText: "The forecast beside what happened" }).locator("..");
+  await pair.screenshot({
+    path: `${FIGURES}/site_scorecard_${info.project.name}_maps.png`,
+    style: "header { position: static !important; }",
+  });
   expect(errors).toEqual([]);
 });

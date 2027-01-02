@@ -54,3 +54,14 @@ published:                    # the model the site publishes, for every target a
   model: c3s_multi_regression # the multi-system mean: the hybrids do not beat it (proposed 2027-01-01; awaiting review)
   issued_enabled: false       # 'issued' forecasts only after a decision; until then every run is a demonstration (decision 2027-01-02)
   wait_for_systems_until_day: 15  # before this day of the month an issue waits for every configured system; on it, publishes with those present (proposed 2027-01-02; awaiting review)
+
+thresholds:                   # the reader's threshold (methodology, Decision-support features; decisions 2027-01-02)
+                              # percentiles of the published presets: the season's tercile_reference_period (seasons.yaml)
+  rarest_percentile: 10       # nothing rarer than once in ten years: presets and custom amounts between the 10th and 90th percentile
+  presets:                    # key: percentile of CHIRPS at each cell, and the event whose chance is shown
+    dry_1_in_5:  {percentile: 20, event: below}
+    dry_1_in_10: {percentile: 10, event: below}
+    wet_1_in_5:  {percentile: 80, event: above}
+  triggers: {}                # a partner's trigger level, added under its name when it is agreed; none is built in
+  mask_bss_above: 0.0         # a preset map is masked where the cell's hindcast Brier skill score is not above this
+  reliability_bins: 10        # equal-width probability bins of the reliability diagram

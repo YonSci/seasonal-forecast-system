@@ -6,7 +6,7 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { WHOLE_SEASON } from "@/config/site";
-import type { Catalog, CatalogEntry, ForecastMeta, Published } from "./types";
+import type { Catalog, CatalogEntry, ForecastMeta, Published, Scorecard } from "./types";
 
 const SOURCE_VAR = "SEASONAL_PUBLISHED_SOURCE";
 const EMPTY: Catalog = { schema: null, updated_utc: null, domains: {}, forecasts: [] };
@@ -38,7 +38,12 @@ export function getCatalog(): Promise<Catalog> {
 }
 
 export async function getMeta(entry: CatalogEntry): Promise<ForecastMeta> {
-  return readJson<ForecastMeta>(`${entry.path}/metadata.json`);
+  return getMetaAt(entry.path);
+}
+
+/** The metadata in a forecast's folder: an archived forecast the scorecard names. */
+export async function getMetaAt(path: string): Promise<ForecastMeta> {
+  return readJson<ForecastMeta>(`${path}/metadata.json`);
 }
 
 export type Choice = { country: string; season: string };
@@ -80,6 +85,20 @@ export async function getLatest(country: string, season: string): Promise<Publis
     return i < 0 ? keys.length : i;
   };
   return latest.sort((a, b) => order(a) - order(b));
+}
+
+/** One record of the public scorecard; null before anything is scored (phase 9). */
+export async function getScorecard(
+  country: string,
+  season: string,
+  record: "issued" | "demonstration",
+): Promise<Scorecard | null> {
+  if (source() === null) return null;
+  try {
+    return await readJson<Scorecard>(`${country}/${season}/scorecard_${record}.json`);
+  } catch {
+    return null;
+  }
 }
 
 export async function getOutline(country: string): Promise<string | null> {

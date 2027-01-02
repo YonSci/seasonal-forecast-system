@@ -138,6 +138,46 @@ def monthly_indices(
     return pl.DataFrame(columns).with_columns(pl.col("month").cast(pl.Date))
 
 
+def new_rows(
+    definitions: dict[str, dict],
+    fields: dict[str, xr.DataArray],
+    months: list[str],
+) -> pl.DataFrame:
+    """The table rows of the given months ('YYYY-MM'), computed as the whole
+    table is (the scheduled run, phase 9). The ERSST field must hold the
+    whole record up to the last of them, because an SST mean uses the cells
+    that hold SST in every month of the record; the ERA5 fields need hold
+    only those months. Every value must be there."""
+    table = monthly_indices(definitions, fields)
+    wanted = [np.datetime64(m, "D") for m in months]
+    rows = table.filter(pl.col("month").is_in(wanted)).sort("month")
+    found = [str(np.datetime64(d, "M")) for d in rows["month"].to_list()]
+    if found != list(months):
+        raise ValueError(f"the fields give the months {found}, not {list(months)}")
+    # a gap in a field is NaN after the join, not null: count both
+    values = rows.drop("month").to_numpy()
+    bad = [c for c, ok in zip(rows.columns[1:], np.isfinite(values).all(0)) if not ok]
+    if bad:
+        raise ValueError(f"missing predictor values in {months}: {bad}")
+    return rows
+
+
+def extend(table: pl.DataFrame, rows: pl.DataFrame) -> pl.DataFrame:
+    """The table with rows added after its last month, without a gap. The
+    rows already there are kept as they are: they are the hindcasts' values."""
+    if rows.columns != table.columns:
+        raise ValueError("the new rows have other columns than the table")
+    last = np.datetime64(table["month"][-1], "M")
+    one = np.timedelta64(1, "M")
+    months = [np.datetime64(d, "M") for d in rows["month"].to_list()]
+    expected = list(np.arange(last + one, last + one * (len(months) + 1)))
+    if months != expected:
+        raise ValueError(
+            f"new months {[str(m) for m in months]} do not follow {last} without a gap"
+        )
+    return pl.concat([table, rows])
+
+
 def output_paths(data_dir: Path | None = None) -> tuple[Path, Path]:
     folder = (data_dir or config.data_dir()) / "predictors"
     return folder / "indices_monthly.parquet", folder / "indices_monthly.json"
@@ -176,8 +216,12 @@ def main(argv: list[str] | None = None) -> None:
     )
     first, last = table["month"][0], table["month"][-1]
     print(f"wrote {parquet}: {table.height} months, {first} to {last}")
-    nulls = {k: v for k, v in table.null_count().row(0, named=True).items() if v}
-    print(f"missing values: {nulls or 'none'}")
+    # a month a field lacks is NaN after the join: count it with the nulls
+    values = table.drop("month").to_numpy()
+    gaps = {
+        c: int(n) for c, n in zip(table.columns[1:], (~np.isfinite(values)).sum(0)) if n
+    }
+    print(f"missing values: {gaps or 'none'}")
 
 
 if __name__ == "__main__":

@@ -65,6 +65,8 @@ export default async function SeasonHome({ params }: Props) {
   const sources = meta.data_sources ?? [];
   const [first, last] = forecast?.training_years ?? [0, 0];
   const [refFirst, refLast] = meta.tercile_reference_period;
+  // the analogue years of the whole season, when it is still a forecast
+  const analogues = isObserved(meta) ? undefined : meta.analogues;
   const steps = forecast
     ? ["step1", "step2", "step3"].filter((k) => t.has(`method.${forecast.model}.${k}`))
     : [];
@@ -127,7 +129,9 @@ export default async function SeasonHome({ params }: Props) {
 
         <Section heading={t("mapsShow.heading")}>
           <dl className="space-y-3">
-            {(["outlook", "chances", "reliability", "location"] as const).map((k) => (
+            {(["outlook", "chances", "thresholds", "reliability", "location"] as const)
+              .filter((k) => k !== "thresholds" || forecast?.thresholds)
+              .map((k) => (
               <div key={k}>
                 <dt className="font-semibold">{t(`mapsShow.${k}`)}</dt>
                 <dd className="text-muted">{t(`mapsShow.${k}Text`)}</dd>
@@ -135,6 +139,32 @@ export default async function SeasonHome({ params }: Props) {
             ))}
           </dl>
         </Section>
+
+        {analogues?.available && (
+          <Section id="analogues" heading={t("analogues.heading")}>
+            <p>{t("analogues.intro")}</p>
+            <ul className="mt-3 space-y-2">
+              {analogues.shown.map((y) => (
+                <li key={y.year}>
+                  <span className="tabular font-semibold">
+                    {t("analogues.year", { year: y.year, category: t(`analogues.${y.country_category}`) })}
+                  </span>{" "}
+                  <a className="text-accent underline" href={`${base}map/?layer=analogue_${y.year}`}>
+                    {t("analogues.see", { year: y.year })}
+                  </a>
+                </li>
+              ))}
+            </ul>
+            <p className="mt-3">
+              {t(analogues.agreement.among_analogues === "agree" ? "analogues.agree" : "analogues.differ")}{" "}
+              {analogues.agreement.with_forecast === "agree" && t("analogues.withForecastAgree")}
+              {analogues.agreement.with_forecast === "differ" && t("analogues.withForecastDiffer")}
+            </p>
+            {analogues.label === "illustration_only" && (
+              <p className="mt-3 text-muted">{t("analogues.illustration")}</p>
+            )}
+          </Section>
+        )}
 
         <Section id="data" heading={t("data.heading")}>
           <ul className="list-disc space-y-1 pl-5">

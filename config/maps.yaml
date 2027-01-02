@@ -12,6 +12,7 @@ tiles:
 
 colours:
   no_reliable_forecast: "#C9CFCB"   # light-theme token "No reliable forecast"; cells at or below the skill threshold
+  categories: ["#bf812d", "#9e9ac8", "#35978f"]   # below, near, above: the scorecard's observed category maps (phase 9, proposal for review); the mid steps of the prob_below, prob_near and prob_above ramps
   # cells outside the season (the dry mask) and outside the country are left transparent
 
 layers:
@@ -45,3 +46,28 @@ layers:
     breaks: [0.05, 0.10, 0.20, 0.30]                   # above the skill threshold only; at or below it is grey
     colours: ["#eff3ff", "#bdd7e7", "#6baed6", "#3182bd", "#08519c"]   # ColorBrewer Blues, 5 classes
     masked_by_skill: true
+  # The threshold presets (models.yaml thresholds; decisions of 2027-01-02):
+  # the chance of the event, withheld where the preset's own Brier skill score
+  # is not above zero. Breaks are proposals for review; the climatological
+  # chance is 0.2 for the 1-in-5 presets and 0.1 for the 1-in-10 one.
+  threshold_dry_1_in_5:
+    variable: chance_dry_1_in_5
+    units: probability
+    breaks: [0.10, 0.20, 0.30, 0.40, 0.50]
+    colours: ["#fbf3e4", "#f6e8c3", "#dfc27d", "#bf812d", "#8c510a", "#543005"]   # brown, light to dark
+    masked_by_skill: true
+    mask: own
+  threshold_dry_1_in_10:
+    variable: chance_dry_1_in_10
+    units: probability
+    breaks: [0.10, 0.20, 0.30, 0.40, 0.50]
+    colours: ["#fbf3e4", "#f6e8c3", "#dfc27d", "#bf812d", "#8c510a", "#543005"]
+    masked_by_skill: true
+    mask: own
+  threshold_wet_1_in_5:
+    variable: chance_wet_1_in_5
+    units: probability
+    breaks: [0.10, 0.20, 0.30, 0.40, 0.50]
+    colours: ["#eaf6f3", "#c7eae5", "#80cdc1", "#35978f", "#01665e", "#003c30"]   # green, light to dark
+    masked_by_skill: true
+    mask: own

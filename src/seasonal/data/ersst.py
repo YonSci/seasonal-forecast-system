@@ -126,6 +126,55 @@ def ingest(data_dir: Path | None = None) -> Path:
     return path
 
 
+def append(paths: list[Path], data_dir: Path | None = None) -> list[str]:
+    """Add monthly files to the store after its last month (the scheduled run,
+    phase 9). A month the store already holds is left as it is: its values are
+    the ones the hindcasts used. The new months must follow the store's last
+    month without a gap, on the store's grid, and match their receipts.
+    Returns the months added."""
+    folder = raw_dir(data_dir) / "ersst_v5"
+    path = store_path(data_dir)
+    held = open_ersst(data_dir)
+    last = np.datetime64(held.attrs["last_month"], "M")
+    dated = []
+    for p in paths:
+        m = FILE_PATTERN.match(Path(p).name)
+        if not m:
+            raise ValueError(f"{Path(p).name} is not an ersst.v5.YYYYMM.nc file")
+        dated.append((np.datetime64(f"{m[1]}-{m[2]}", "M"), Path(p)))
+    new = sorted((t, p) for t, p in dated if t > last)
+    if not new:
+        return []
+    one = np.timedelta64(1, "M")
+    expected = np.arange(last + one, new[-1][0] + one)
+    if [t for t, _ in new] != list(expected):
+        raise ValueError(
+            f"ERSST months to add do not follow {last} without a gap: "
+            f"{[str(t) for t, _ in new]}"
+        )
+    receipts = check_receipts(folder, [p for _, p in new])
+    sst = xr.concat([_one(p, t) for t, p in new], dim="time")
+    sst = to_signed_longitude(sst).astype("float32").load()
+    for dim in ("lat", "lon"):
+        if not np.array_equal(sst[dim].values, held[dim].values):
+            raise ValueError(f"the new ERSST files are not on the store's {dim} grid")
+    sst.attrs = held["sst"].attrs
+    ds = sst.to_dataset(name="sst")
+    for name in ds.variables:
+        ds[name].encoding = {}
+    ds.to_zarr(path, mode="a", append_dim="time", consolidated=False)
+    import zarr
+
+    sources = json.loads(held.attrs.get("source_files", "{}")) | receipts
+    zarr.open_group(path, mode="r+").attrs.update(
+        {
+            "last_month": str(new[-1][0]),
+            "source_files": json.dumps(sources, sort_keys=True),
+        }
+    )
+    return [str(t) for t, _ in new]
+
+
 def main(argv: list[str] | None = None) -> None:
     argparse.ArgumentParser(description=__doc__.splitlines()[0]).parse_args(argv)
     config.load_env()

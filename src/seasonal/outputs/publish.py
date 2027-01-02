@@ -24,8 +24,13 @@ Writes, under ``<SEASONAL_DATA_DIR>/outputs/published/<domain>/<season>/
 - ``<layer>.tif``: one COG per layer of ``config/maps.yaml``, and ``status.tif``;
 - ``<layer>.pmtiles``: the coloured map tiles of each layer;
 - ``points.parquet``: the values of every cell of the country, for point queries;
+- ``analogue_<year>.tif`` and ``.pmtiles``: the observed maps of the three
+  analogue years shown, for a forecast whose predictor month has predictor
+  values (``seasonal.outputs.analogue_layers``);
 - ``status.geojson``: outlines of the cells outside the season or with no
-  reliable forecast, for the map's texture over them;
+  reliable forecast, for the map's texture over them, and
+  ``<layer>_no_skill.geojson`` for a layer with a skill mask of its own (the
+  threshold presets);
 - ``metadata.json``: codes, legends, file names and the summary; no display text;
 - ``archive/fit.json`` and ``archive/forecast.zarr``: everything fitted, and the
   forecast before the skill mask.
@@ -34,6 +39,11 @@ and ``published/<domain>/outline.geojson``, the national border drawn on the
 map (the geoBoundaries ADM0 polygon of the country mask, decision of
 2026-12-25), and rewrites ``published/catalog.json``, the list of published
 forecasts.
+
+A multi-system forecast also has the threshold presets, each masked by its
+own cross-validated Brier skill score, and in the point table the parameters
+a custom threshold is answered from (``seasonal.outputs.threshold_layers``;
+decisions of 2027-01-02).
 
 When some months of the target are already observed at the issue, the model
 forecasts the months remaining and the observed part is added; when all are,
@@ -77,7 +87,7 @@ from seasonal.models.run_heldout import (
     predictor_rows,
     record,
 )
-from seasonal.outputs import rasters, tiles
+from seasonal.outputs import analogue_layers, rasters, threshold_layers, tiles
 from seasonal.predictors import indices
 from seasonal.validation import run_skill
 
@@ -336,7 +346,10 @@ def point_columns(fields: xr.Dataset) -> list[str]:
     if kind_of(fields) == "observed":
         return list(OBSERVED_COLUMNS)
     extra = [OBSERVED_PART] if OBSERVED_PART in fields else []
-    return [*POINT_COLUMNS, *extra]
+    threshold = [
+        str(v) for v in fields.data_vars if threshold_layers.is_threshold_column(str(v))
+    ]
+    return [*POINT_COLUMNS, *extra, *threshold]
 
 
 def points_table(fields: xr.Dataset) -> pl.DataFrame:
@@ -381,15 +394,17 @@ def points_table(fields: xr.Dataset) -> pl.DataFrame:
     return pl.DataFrame(columns, schema=schema)
 
 
-def status_geojson(fields: xr.Dataset) -> dict:
+def status_geojson(fields: xr.Dataset, status_da: xr.DataArray | None = None) -> dict:
     """Outlines of the cells outside the season and of those with no reliable forecast.
 
     Cells of one state that touch are joined into one polygon, on exact cell
     edges. The map draws a texture over them, so that a state is never told
     by its colour alone (methodology, Landing page design requirements).
+    status_da replaces the status grid, for a layer with its own skill mask.
     """
     lat, lon = fields["lat"].values, fields["lon"].values
-    status = rasters.north_up(fields["status"]).astype(np.uint8)
+    grid = fields["status"] if status_da is None else status_da
+    status = rasters.north_up(grid).astype(np.uint8)
     names = {v: k for k, v in STATUS_CODES.items()}
     keep = (status == STATUS_CODES["outside_season"]) | (
         status == STATUS_CODES["no_reliable_forecast"]
@@ -413,13 +428,26 @@ def status_geojson(fields: xr.Dataset) -> dict:
     return {"type": "FeatureCollection", "features": features}
 
 
+def own_status(fields: xr.Dataset, da: xr.DataArray) -> xr.DataArray:
+    """The status grid of a layer with its own skill mask: a cell of the forecast
+    area where the layer's value is withheld has no reliable forecast in it."""
+    status = fields["status"]
+    in_area = (status == STATUS_CODES["forecast"]) | (
+        status == STATUS_CODES["no_reliable_forecast"]
+    )
+    codes = xr.where(
+        da.notnull(), STATUS_CODES["forecast"], STATUS_CODES["no_reliable_forecast"]
+    )
+    return xr.where(in_area, codes, status).astype(np.uint8)
+
+
 def write_outputs(
     fields: xr.Dataset, out: Path, maps: config.MapSettings, context: dict
 ) -> dict:
     """Write the COGs, tiles, point table and metadata.json; return the metadata."""
     out.mkdir(parents=True, exist_ok=True)
     lat, lon = fields["lat"].values, fields["lon"].values
-    grey = fields["status"].values == STATUS_CODES["no_reliable_forecast"]
+    tercile_grey = fields["status"].values == STATUS_CODES["no_reliable_forecast"]
     rasters.write_cog(
         fields["status"],
         out / "status.tif",
@@ -432,6 +460,13 @@ def write_outputs(
         if layer.variable not in fields:  # an observed target has no forecast layers
             continue
         da = fields[layer.variable]
+        grey, extra = tercile_grey, {}
+        if layer.masked_by_skill and layer.mask == "own":
+            status = own_status(fields, da)
+            grey = status.values == STATUS_CODES["no_reliable_forecast"]
+            name = f"{key}_no_skill.geojson"
+            (out / name).write_text(json.dumps(status_geojson(fields, status)))
+            extra = {"status_geojson": name}
         if layer.masked_by_skill:
             da = da.where(~grey)  # grey cells hold no value in the layer itself
         rasters.write_cog(
@@ -455,6 +490,8 @@ def write_outputs(
             "breaks": list(layer.breaks),
             "colours": list(layer.colours),
             "masked_by_skill": layer.masked_by_skill,
+            "skill_mask": layer.mask if layer.masked_by_skill else None,
+            **extra,
             "no_reliable_forecast_colour": maps.no_reliable_forecast,
             "min_zoom": written["min_zoom"],
             "max_zoom": written["max_zoom"],
@@ -777,6 +814,24 @@ def publish(
         domain.key, season.key, target, start_month, maps, EOF_MODEL
     )
     fields = build_fields(issue, cells, inside_country, score, maps.skill_greater_than)
+    out.mkdir(parents=True, exist_ok=True)
+    analogues = analogue_layers.build(
+        domain,
+        season,
+        target,
+        season_year,
+        start_month,
+        parts,
+        area,
+        cells,
+        chirps,
+        preliminary,
+        fields,
+        STATUS_CODES["forecast"],
+        out,
+        maps,
+        eof_issue=issue,
+    )
 
     side = json.loads(sidecar.read_text())
     context |= {
@@ -785,6 +840,7 @@ def publish(
         "tercile_reference_period": list(issue.reference_years),
         "components_kept": issue.k,
         "skill_mask": skill_source,
+        "analogues": analogues,
         "preliminary_months": list(preliminary_months),
         "created_utc": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
         "code_commit": _git_commit(),
@@ -807,11 +863,10 @@ def publish(
 MULTI_SOURCES = ["chirps", "c3s"]  # data codes of the multi-system forecast
 
 
-def reference_terciles(
+def reference_totals(
     parts: IssueTotals, cells: eof.Cells, season: config.Season
-) -> tuple[np.ndarray, np.ndarray]:
-    """Tercile boundaries (2, cell) and median (cell,) of the whole target in the
-    fixed reference period (decision of 2026-12-22)."""
+) -> np.ndarray:
+    """(year, cell) the whole target's totals in the fixed reference period."""
     r0, r1 = season.tercile_reference_period
     ref = parts.target.sel(year=slice(r0, r1))
     if ref.sizes["year"] != r1 - r0 + 1:
@@ -819,6 +874,15 @@ def reference_terciles(
     ref_mm = cells.take(ref.transpose("year", "lat", "lon").compute()).astype(float)
     if not np.isfinite(ref_mm).all():
         raise ValueError("missing totals at cells of the forecast area")
+    return ref_mm
+
+
+def reference_terciles(
+    parts: IssueTotals, cells: eof.Cells, season: config.Season
+) -> tuple[np.ndarray, np.ndarray]:
+    """Tercile boundaries (2, cell) and median (cell,) of the whole target in the
+    fixed reference period (decision of 2026-12-22)."""
+    ref_mm = reference_totals(parts, cells, season)
     return eof.tercile_bounds_mm(ref_mm), np.median(ref_mm, axis=0)
 
 
@@ -842,7 +906,8 @@ def _multi_forecast(
     record for the archive, the forecast and its cells."""
     parts = issue_totals(chirps, season, target, start_month)
     cells = area_cells(area)
-    bounds, normal = reference_terciles(parts, cells, season)
+    ref_mm = reference_totals(parts, cells, season)
+    bounds, normal = eof.tercile_bounds_mm(ref_mm), np.median(ref_mm, axis=0)
     known_new, preliminary_months = None, ()
     if parts.known is not None:
         part = observed_part(chirps, observed_months, season_year, preliminary)
@@ -866,6 +931,30 @@ def _multi_forecast(
         domain.key, season.key, target, start_month, maps, MULTI_MODEL
     )
     fields = build_fields(issue, cells, inside_country, score, maps.skill_greater_than)
+    skill, threshold_source = threshold_layers.load_skill(
+        domain.key, season.key, target, start_month
+    )
+    grids, threshold_record = threshold_layers.build(
+        issue, cells, ref_mm, skill, config.threshold_settings()
+    )
+    fields = fields.merge(grids)
+    out.mkdir(parents=True, exist_ok=True)
+    analogues = analogue_layers.build(
+        domain,
+        season,
+        target,
+        season_year,
+        start_month,
+        parts,
+        area,
+        cells,
+        chirps,
+        preliminary,
+        fields,
+        STATUS_CODES["forecast"],
+        out,
+        maps,
+    )
     settings = config.c3s_settings()
     context |= {
         "training_years": list(issue.hindcast_years),
@@ -873,6 +962,8 @@ def _multi_forecast(
         "systems_used": sorted(issue.systems),
         "systems_kept": list(issue.kept),
         "skill_mask": skill_source,
+        "thresholds": threshold_record | {"skill_mask": threshold_source},
+        "analogues": analogues,
         "preliminary_months": list(preliminary_months),
         "created_utc": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
         "code_commit": _git_commit(),

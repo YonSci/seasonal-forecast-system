@@ -13,7 +13,7 @@ How the system runs without the laptop (phase 8, decisions of 2027-01-02). Every
 
 Two buckets, because R2 makes a whole bucket public or none of it (proposed by Claude and implemented at the user's request of 2027-01-02; awaiting review):
 
-- **`R2_BUCKET`, private:** `state/` holds what the next run needs, under the same paths as under `SEASONAL_DATA_DIR`: the CHIRPS and preliminary stores, the C3S rainfall stores, the masks, the national boundary and the download receipts.
+- **`R2_BUCKET`, private:** `state/` holds what the next run needs, under the same paths as under `SEASONAL_DATA_DIR`: the CHIRPS and preliminary stores, the C3S rainfall stores, the masks, the national boundary and the download receipts. From phase 9 also the analogue years' inputs: the ERSST store (about 19 MB), the predictor index table, and the EOF baseline's hindcasts with their caches of finished years (about 6 MB per target and start month), so that a run reruns them in seconds. The ERA5 stores stay on the laptop: a run reads only the months it downloads.
 - **`R2_PUBLIC_BUCKET`, public:** the same tree as `data/outputs/published`, at the bucket's root: the catalogue, the outline and one folder per issue and target.
 
 **When a system is late:**
@@ -22,6 +22,14 @@ Two buckets, because R2 makes a whole bucket public or none of it (proposed by C
 - The run on the 15th (`published.wait_for_systems_until_day`) publishes with the systems present and records the missing ones.
 - An issue already published with every system is skipped.
 
+**Predictor values (phase 9, download list section 9, approved 2027-01-02):** each run adds to the index table the months it lacks up to the issue's predictor month (one ERSST file from NOAA and two small ERA5 requests), so that the forecast has its analogue years. A month not yet published leaves the table as it is; the forecast is published without analogue years and the run page says so. A retry on the 13th or 15th does not add them afterwards when the issue was already complete.
+
+**Run time:** the hindcasts run in as many processes as the runner has (`--workers`, four on GitHub's standard runner). With the EOF caches in the state, the analogue check adds about one to three minutes per target. When the record gains a year, each EOF hindcast is computed afresh once: about 15 minutes per target on six processes here, so expect most of an hour for the first issue of a year. The job's limit is six hours.
+
+**The scorecard run after the season (decision of 2027-01-02):** `python -m seasonal.pipeline.scheduled --scorecard --status demonstration`, in the second month after a season's last month (July for Belg), fetches the final CHIRPS months still missing and scores. It runs on the 16th of every month (`"0 6 16 * *"` in the workflow; its downloads are section 10 of the download list, approved 2027-01-02) and does nothing in any other month; a manual run with `scorecard` (and `force`, outside its month) runs it too. A scorecard run publishes no forecast, so the site check does not follow it; the site is rebuilt through the deploy hook.
+
+**The scorecard (phase 9):** every run then scores, from the published files only, each forecast whose season is complete in the final CHIRPS, and uploads the scorecards with the observed category maps. An issued forecast's entry, once written, is never rescored; demonstrations are scored apart.
+
 Cache lifetimes set on upload:
 
 | Files | Cache-Control |
@@ -29,6 +37,7 @@ Cache lifetimes set on upload:
 | A demonstration forecast | one day |
 | An issued forecast | a year, immutable |
 | `catalog.json` and the outline | five minutes |
+| The scorecards (`scorecard_issued.json`, `scorecard_demonstration.json`) and the observed category maps | five minutes |
 
 ## 1. Cloudflare R2
 

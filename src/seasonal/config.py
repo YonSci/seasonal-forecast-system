@@ -522,8 +522,69 @@ def wait_until_day(config_dir: Path | None = None) -> int:
     return value
 
 
+THRESHOLD_EVENTS = ("below", "above")
+
+
+@dataclass(frozen=True)
+class ThresholdPreset:
+    key: str
+    percentile: float  # of CHIRPS at each cell over the reference period
+    event: str  # below or above the threshold
+
+
+@dataclass(frozen=True)
+class ThresholdSettings:
+    rarest_percentile: float
+    presets: tuple[ThresholdPreset, ...]
+    triggers: dict
+    mask_bss_above: float
+    reliability_bins: int
+
+    def preset(self, key: str) -> ThresholdPreset:
+        for p in self.presets:
+            if p.key == key:
+                return p
+        raise KeyError(key)
+
+
+def threshold_settings(config_dir: Path | None = None) -> ThresholdSettings:
+    """models.yaml thresholds: the presets, the rarest threshold offered, and
+    partners' triggers, none built in (decisions of 2027-01-02)."""
+    m = _read_yaml("models.yaml", config_dir).get("thresholds")
+    try:
+        s = ThresholdSettings(
+            rarest_percentile=float(m["rarest_percentile"]),
+            presets=tuple(
+                ThresholdPreset(str(k), float(v["percentile"]), str(v["event"]))
+                for k, v in m["presets"].items()
+            ),
+            triggers=dict(m.get("triggers") or {}),
+            mask_bss_above=float(m["mask_bss_above"]),
+            reliability_bins=int(m["reliability_bins"]),
+        )
+    except (KeyError, TypeError, ValueError, AttributeError) as e:
+        raise ConfigError(
+            f"models.yaml thresholds is incomplete or invalid: {e!r}"
+        ) from e
+    lo, hi = s.rarest_percentile, 100.0 - s.rarest_percentile
+    for p in s.presets:
+        if p.event not in THRESHOLD_EVENTS:
+            raise ConfigError(f"threshold preset {p.key}: event must be below or above")
+        if not lo <= p.percentile <= hi:
+            raise ConfigError(
+                f"threshold preset {p.key}: percentile {p.percentile:g} is rarer than "
+                f"the rarest offered ({lo:g} to {hi:g})"
+            )
+    if s.reliability_bins < 2:
+        raise ConfigError("models.yaml thresholds: reliability_bins must be 2 or more")
+    return s
+
+
 SKILL_SCORES = ("rpss", "rmsess", "acc")
 SKILL_PERIODS = ("all", "hindcast_period")
+
+
+LAYER_MASKS = ("terciles", "own")
 
 
 @dataclass(frozen=True)
@@ -536,6 +597,9 @@ class MapLayer:
     ]  # class edges, increasing; a value on an edge is in the upper class
     colours: tuple[str, ...]  # one more than breaks, "#rrggbb"
     masked_by_skill: bool
+    # "terciles": the forecast's skill mask; "own": the layer's values are
+    # withheld by a mask of their own (the threshold presets)
+    mask: str = "terciles"
 
 
 @dataclass(frozen=True)
@@ -546,6 +610,8 @@ class MapSettings:
     max_zoom: int
     no_reliable_forecast: str
     layers: dict[str, MapLayer]
+    # below, near, above: the observed category maps of the scorecard
+    category_colours: tuple[str, ...] = ()
 
 
 def _hex(value: str) -> bool:
@@ -570,6 +636,7 @@ def map_settings(config_dir: Path | None = None) -> MapSettings:
                 breaks=tuple(float(b) for b in e["breaks"]),
                 colours=tuple(str(c) for c in e["colours"]),
                 masked_by_skill=bool(e["masked_by_skill"]),
+                mask=str(e.get("mask", "terciles")),
             )
             for key, e in content["layers"].items()
         }
@@ -580,6 +647,7 @@ def map_settings(config_dir: Path | None = None) -> MapSettings:
             max_zoom=int(tiles["max_zoom"]),
             no_reliable_forecast=str(colours["no_reliable_forecast"]),
             layers=layers,
+            category_colours=tuple(str(c) for c in colours.get("categories", ())),
         )
     except (KeyError, TypeError, ValueError, AttributeError) as e:
         raise ConfigError(f"maps.yaml is incomplete or invalid: {e!r}") from e
@@ -593,7 +661,15 @@ def map_settings(config_dir: Path | None = None) -> MapSettings:
         raise ConfigError("maps.yaml tiles.max_zoom must be between 1 and 14.")
     if not _hex(s.no_reliable_forecast):
         raise ConfigError("maps.yaml colours.no_reliable_forecast must be #rrggbb.")
+    if s.category_colours and (
+        len(s.category_colours) != 3 or not all(map(_hex, s.category_colours))
+    ):
+        raise ConfigError("maps.yaml colours.categories must be three #rrggbb colours.")
     for layer in s.layers.values():
+        if layer.mask not in LAYER_MASKS:
+            raise ConfigError(
+                f"maps.yaml layer {layer.key}: mask must be one of {LAYER_MASKS}."
+            )
         b = layer.breaks
         if not b or any(x >= y for x, y in itertools.pairwise(b)):
             raise ConfigError(f"maps.yaml layer {layer.key}: breaks must increase.")

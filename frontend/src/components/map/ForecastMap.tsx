@@ -7,6 +7,7 @@
 import {
   addProtocol,
   AttributionControl,
+  type GeoJSONSource,
   Map as MapLibreMap,
   Marker,
   NavigationControl,
@@ -16,8 +17,7 @@ import {
 import "maplibre-gl/dist/maplibre-gl.css";
 import { Protocol } from "pmtiles";
 import { useEffect, useRef } from "react";
-import { LAYER_ORDER } from "@/config/site";
-import type { ForecastMeta } from "@/lib/types";
+import type { ForecastMeta, Layer } from "@/lib/types";
 
 let protocolAdded = false;
 function addPmtilesProtocol() {
@@ -50,8 +50,18 @@ function hatch(colour: string): ImageData {
   return ctx.getImageData(0, 0, size, size);
 }
 
+/** The outlines under a layer's grey cells: a threshold preset has its own mask. */
+function statusUrl(folderUrl: string, meta: MapMeta, layer: Layer | undefined): string {
+  return `${folderUrl}/${layer?.status_geojson ?? meta.status_geojson}`;
+}
+
+/** What the map reads from a forecast's metadata: its grid and its grey cells. */
+export type MapMeta = Pick<ForecastMeta, "grid" | "status_geojson">;
+
 export type ForecastMapProps = {
-  meta: ForecastMeta;
+  meta: MapMeta;
+  layers: Record<string, Layer>; // the forecast's layers and the analogue years' maps
+  order: string[]; // the keys of layers, in the order of the layer switch
   folderUrl: string; // the forecast's folder in the published store
   outlineUrl: string | null;
   layer: string;
@@ -63,6 +73,8 @@ export type ForecastMapProps = {
 
 export default function ForecastMap({
   meta,
+  layers: mapLayers,
+  order,
   folderUrl,
   outlineUrl,
   layer,
@@ -78,26 +90,29 @@ export default function ForecastMap({
   const layerRef = useRef(layer);
   const metaRef = useRef(meta);
   const labelRef = useRef(label);
+  const layersRef = useRef({ mapLayers, order });
 
   useEffect(() => {
     pickRef.current = onPick;
     metaRef.current = meta;
     labelRef.current = label;
-  }, [onPick, meta, label]);
+    layersRef.current = { mapLayers, order };
+  }, [onPick, meta, label, mapLayers, order]);
 
   // Create the map once per forecast.
   useEffect(() => {
     if (!container.current) return;
     addPmtilesProtocol();
     const meta = metaRef.current;
+    const { mapLayers, order } = layersRef.current;
     const b = meta.grid.bounds;
     container.current.setAttribute("data-map-state", "loading");
     const sources: StyleSpecification["sources"] = {};
     const layers: StyleSpecification["layers"] = [
       { id: "background", type: "background", paint: { "background-color": token("--color-bg") } },
     ];
-    for (const key of LAYER_ORDER) {
-      const l = meta.layers[key];
+    for (const key of order) {
+      const l = mapLayers[key];
       if (!l) continue;
       sources[key] = {
         type: "raster",
@@ -113,13 +128,15 @@ export default function ForecastMap({
         paint: { "raster-resampling": "nearest", "raster-fade-duration": 0 },
       });
     }
-    sources.status = { type: "geojson", data: `${folderUrl}/${meta.status_geojson}` };
+    const first = mapLayers[layerRef.current];
+    sources.status = { type: "geojson", data: statusUrl(folderUrl, meta, first) };
     layers.push(
       {
         id: "no-forecast-hatch",
         type: "fill",
         source: "status",
         filter: ["==", ["get", "status"], "no_reliable_forecast"],
+        layout: { visibility: first?.masked_by_skill === false ? "none" : "visible" },
         paint: { "fill-pattern": "hatch" },
       },
       {
@@ -200,17 +217,28 @@ export default function ForecastMap({
     const map = mapRef.current;
     if (!map) return;
     container.current?.setAttribute("data-map-state", "loading");
+    const { mapLayers, order } = layersRef.current;
     const apply = () => {
       map.once("idle", () => container.current?.setAttribute("data-map-state", "idle"));
-      for (const key of LAYER_ORDER) {
+      for (const key of order) {
         if (map.getLayer(key)) {
           map.setLayoutProperty(key, "visibility", key === layer ? "visible" : "none");
         }
       }
+      // a preset's grey cells are its own; an analogue year's map has none
+      const l = mapLayers[layer];
+      (map.getSource("status") as GeoJSONSource | undefined)?.setData(
+        statusUrl(folderUrl, metaRef.current, l),
+      );
+      map.setLayoutProperty(
+        "no-forecast-hatch",
+        "visibility",
+        l?.masked_by_skill === false ? "none" : "visible",
+      );
     };
     if (map.isStyleLoaded()) apply();
     else map.once("load", apply);
-  }, [layer]);
+  }, [layer, folderUrl]);
 
   useEffect(() => {
     mapRef.current?.getCanvas().setAttribute("aria-label", label);

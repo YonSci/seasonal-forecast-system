@@ -25,9 +25,11 @@ export function Legend({
   layer,
   observed = false,
   added = false,
+  caption,
 }: {
   layerKey: string;
   layer: Layer;
+  caption?: string; // a threshold preset or an analogue year: the caption is built by the caller
   observed?: boolean; // a target already complete: nothing is forecast or withheld
   added?: boolean; // skill of what the forecast adds to the months already measured
 }) {
@@ -39,7 +41,9 @@ export function Legend({
   return (
     <figure className="rounded-card border border-border bg-surface p-4">
       <figcaption className="text-sm font-semibold">
-        {observed && layerKey === "outlook"
+        {caption
+          ? caption
+          : observed && layerKey === "outlook"
           ? t("legend.observed")
           : added && layerKey === "skill"
             ? t("legend.skillAdded")

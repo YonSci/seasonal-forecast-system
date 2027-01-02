@@ -8,6 +8,9 @@ export default defineConfig({
   testDir: "./e2e",
   timeout: 60_000,
   fullyParallel: false,
+  // One browser at a time: with two, map pages sometimes failed to load from
+  // the local static server (phase 9 report; decision of 2027-01-02).
+  workers: 1,
   reporter: "list",
   use: {
     baseURL: process.env.SITE_URL ?? "http://localhost:3000",

@@ -211,7 +211,11 @@ def test_published_forecast_with_an_observed_part(tmp_path):
     meta = publish.write_outputs(
         fields, out, config.map_settings(), {"status": "demonstration"}
     )
-    assert set(meta["layers"]) == set(config.map_settings().layers)
+    # every layer whose values the forecast has: the EOF baseline has no
+    # threshold presets, which are the multi-system forecast's
+    assert set(meta["layers"]) == {
+        k for k, v in config.map_settings().layers.items() if v.variable in fields
+    }
     points = pl.read_parquet(out / "points.parquet")
     assert publish.OBSERVED_PART in points.columns
     assert (
@@ -372,9 +376,12 @@ def test_publish_masks_with_the_added_skill_where_there_is_one(tmp_path, monkeyp
     assert source["score"] == "rpss"
 
 
-def test_monthly_run_calls_the_hindcast_of_every_forecast_target(monkeypatch):
+def test_monthly_run_calls_the_hindcast_of_every_forecast_target(monkeypatch, tmp_path):
     """Phase 6 open questions 4 and 5: never reuse a hindcast without rescoring it."""
     calls, published = [], []
+    # no predictor values here, so no analogue check (tests never read data/)
+    none = tmp_path / "none.parquet"
+    monkeypatch.setattr(run_monthly.indices, "output_paths", lambda: (none, None))
     monkeypatch.setattr(config, "seasons", lambda: {"test": SEASON})
     monkeypatch.setattr(config, "published_model", lambda: "eof_baseline")
     monkeypatch.setattr(
@@ -394,8 +401,12 @@ def test_monthly_run_calls_the_hindcast_of_every_forecast_target(monkeypatch):
     assert calls == ["season", "AM"]  # FM is complete at the April issue: observed
 
 
-def test_monthly_run_reruns_every_system_then_the_multi_system_hindcast(monkeypatch):
-    """The multi-system mean's mask needs its own hindcast, from fresh system hindcasts."""
+def test_monthly_run_reruns_every_system_then_the_multi_system_hindcast(
+    monkeypatch, tmp_path
+):
+    """The multi-system mean's mask needs its own hindcast, from fresh system
+    hindcasts, and the threshold presets' mask needs their skill, from it. The
+    analogue years need the EOF baseline's folds and the predictor values."""
     calls = []
     monkeypatch.setattr(
         run_monthly.run_c3s,
@@ -407,6 +418,29 @@ def test_monthly_run_reruns_every_system_then_the_multi_system_hindcast(monkeypa
         "main",
         lambda argv: calls.append(("multi", argv[argv.index("--kind") + 1])),
     )
-    run_monthly.run_hindcast(publish.MULTI_MODEL, "ethiopia", "belg", "season", 1)
+    monkeypatch.setattr(
+        run_monthly.run_thresholds, "main", lambda argv: calls.append(("thresholds",))
+    )
+    monkeypatch.setattr(
+        run_monthly.run_skill,
+        "main",
+        lambda argv: calls.append(("skill", argv[argv.index("--model") + 1])),
+    )
+    monkeypatch.setattr(
+        run_monthly.run_analogues, "main", lambda argv: calls.append(("analogues",))
+    )
+    table = tmp_path / "indices_monthly.parquet"
+    monkeypatch.setattr(run_monthly.indices, "output_paths", lambda: (table, None))
     systems = [k for k, s in config.c3s_settings().systems.items() if 1 in s.systems]
-    assert calls == [("c3s", k) for k in systems] + [("multi", "multi")]
+    multi = [("c3s", k) for k in systems] + [("multi", "multi"), ("thresholds",)]
+    # without predictor values (the scheduled run), no analogue years
+    run_monthly.run_hindcast(publish.MULTI_MODEL, "ethiopia", "belg", "season", 1)
+    assert calls == multi
+    # with them, the EOF baseline's hindcast gives the analogue check its weights
+    table.write_bytes(b"")
+    calls.clear()
+    run_monthly.run_hindcast(publish.MULTI_MODEL, "ethiopia", "belg", "season", 1)
+    assert calls == [*multi, ("skill", publish.EOF_MODEL), ("analogues",)]
+    calls.clear()
+    run_monthly.run_hindcast(publish.EOF_MODEL, "ethiopia", "belg", "season", 1)
+    assert calls == [("skill", publish.EOF_MODEL), ("analogues",)]

@@ -24,7 +24,8 @@
     "season": "Season",
     "language": "Language",
     "themeToLight": "Switch to the light theme",
-    "themeToDark": "Switch to the dark theme"
+    "themeToDark": "Switch to the dark theme",
+    "scorecard": "Scorecard"
   },
   "status": {
     "demonstration": "Demonstration only: a test of the system, not an official forecast.",
@@ -74,7 +75,9 @@
     "reliability": "Reliability map",
     "reliabilityText": "How well the forecast did in past years. Grey places have no reliable forecast.",
     "location": "Your location",
-    "locationText": "Tap any place on the map to read its values."
+    "locationText": "Tap any place on the map to read its values.",
+    "thresholds": "Dry and wet season maps",
+    "thresholdsText": "The chance of a season as dry as one year in five or ten, or as wet as one year in five."
   },
   "data": {
     "heading": "Data sources",
@@ -114,7 +117,11 @@
       "prob_near": "Chance of a normal season",
       "prob_above": "Chance of a wetter season",
       "skill": "Reliability",
-      "observed": "Rainfall that fell"
+      "observed": "Rainfall that fell",
+      "threshold_dry_1_in_5": "Chance of a 1-in-5 dry season",
+      "threshold_dry_1_in_10": "Chance of a 1-in-10 dry season",
+      "threshold_wet_1_in_5": "Chance of a 1-in-5 wet season",
+      "analogue": "Rainfall in {year}"
     },
     "legend": {
       "outlook": "Expected rainfall, % of normal",
@@ -123,7 +130,11 @@
       "prob_above": "Chance of a wetter than usual season, %",
       "skill": "Skill score (RPSS): 0 is no better than the usual rainfall, 1 is perfect",
       "observed": "Rainfall that fell, % of normal",
-      "skillAdded": "Skill score (RPSS) of the months still to come: 0 adds nothing to the rainfall already measured, 1 is perfect"
+      "skillAdded": "Skill score (RPSS) of the months still to come: 0 adds nothing to the rainfall already measured, 1 is perfect",
+      "threshold_dry_1_in_5": "Chance of a season as dry as one in five years ({first} to {last}), %. In a usual year it is {chance}.",
+      "threshold_dry_1_in_10": "Chance of a season as dry as one in ten years ({first} to {last}), %. In a usual year it is {chance}.",
+      "threshold_wet_1_in_5": "Chance of a season as wet as one in five years ({first} to {last}), %. In a usual year it is {chance}.",
+      "analogue": "Rainfall that fell in {year}, % of normal"
     },
     "below": "under {value}",
     "above": "{value} or more",
@@ -172,6 +183,67 @@
     "observedPart": "Already measured",
     "preliminary": "The rainfall of {months} is a first estimate and may change.",
     "skillAdded": "Skill score (RPSS), months still to come",
-    "noForecastAdded": "No reliable forecast here: in past years the forecast added nothing to the rainfall already measured."
+    "noForecastAdded": "No reliable forecast here: in past years the forecast added nothing to the rainfall already measured.",
+    "presetsHeading": "Chance of a dry or wet season",
+    "presets": {
+      "dry_1_in_5": "Less than {mm} mm (1 year in 5)",
+      "dry_1_in_10": "Less than {mm} mm (1 year in 10)",
+      "wet_1_in_5": "{mm} mm or more (1 year in 5)"
+    },
+    "presetWithheld": "no reliable chance",
+    "customHeading": "Your own amount",
+    "customEvent": "Less or more",
+    "customLess": "Less than",
+    "customMore": "At least",
+    "customAmount": "Amount in millimetres",
+    "customAsk": "Show the chance",
+    "customBelow": "Chance of less than {mm} mm: {chance}",
+    "customAbove": "Chance of at least {mm} mm: {chance}",
+    "customTooRare": "Choose an amount from {low} to {high} mm. Rarer amounts happen too seldom to give a reliable chance.",
+    "customWithheld": "No chance can be given here.",
+    "customNote": "The site shows the chance. Whether to act on it is your decision."
+  },
+  "analogues": {
+    "heading": "Years like this one",
+    "intro": "The past years whose oceans and winds looked most like this year, and how their whole season ended:",
+    "year": "{year}: {category}",
+    "see": "Map of {year}",
+    "illustration": "Illustration only: in past tests, these years forecast no better than the usual rainfall.",
+    "agree": "They all ended the same way.",
+    "differ": "They ended differently: the season is uncertain.",
+    "withForecastAgree": "Most ended as the forecast expects.",
+    "withForecastDiffer": "Most did not end as the forecast expects. Trust the forecast more.",
+    "below": "drier than usual",
+    "near": "near normal",
+    "above": "wetter than usual"
+  },
+  "scorecard": {
+    "title": "Scorecard: {season} season in {country}",
+    "intro": "After each season we compare every forecast with the rainfall that fell, misses included. We count only the places where a forecast was shown.",
+    "issuedHeading": "Issued forecasts",
+    "issuedNone": "No issued forecast has been scored yet.",
+    "demoHeading": "Demonstrations, not issued",
+    "demoNote": "These are tests of the system, not official forecasts. They are scored apart and never counted with the issued forecasts.",
+    "summary": "{year}: the outcome called most likely happened over {share} of the places with a forecast. By chance alone it would be about 33%.",
+    "table": "Each forecast",
+    "issue": "Issued",
+    "target": "Part of season",
+    "share": "Most likely outcome happened",
+    "rpss": "Skill score (RPSS)",
+    "rpssNote": "Skill score: 0 is no better than the usual rainfall, 1 is perfect.",
+    "reliability": "How reliable the chances were",
+    "reliabilityText": "When the forecast gave a chance, how often did it happen? For a drier season:",
+    "chanceGiven": "Chance given",
+    "happened": "How often it happened",
+    "places": "Places",
+    "waiting": "Waiting for the final rainfall data: {count} forecasts.",
+    "notScored": "not scored",
+    "mapsHeading": "The forecast beside what happened",
+    "mapsChoose": "Forecast",
+    "forecastMap": "The forecast: expected rainfall",
+    "observedMap": "What happened",
+    "observedLegend": "Rainfall that fell, against the usual",
+    "forecastMapLabel": "Map of the forecast issued in {issue} for {target}",
+    "observedMapLabel": "Map of how the rainfall of {target} {year} compared with the usual"
   }
 }
