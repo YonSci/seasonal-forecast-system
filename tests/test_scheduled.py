@@ -454,6 +454,7 @@ def test_points_of_attention_reach_the_github_run_page(tmp_path, monkeypatch, ca
         "waiting for ['jma']: nothing published yet",
     ]
     assert scheduled.attention(records[1]) == ["published without ['bom']"]
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)  # CI runs on GitHub itself
     scheduled.report_to_github(records)  # not on GitHub: nothing
     assert capsys.readouterr().out == ""
     summary, output = tmp_path / "summary.md", tmp_path / "output"
