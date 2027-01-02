@@ -169,3 +169,23 @@ def test_source_folder_is_unchanged(source, tmp_path):
 def test_store_inside_source_folder_is_refused(source):
     with pytest.raises(ValueError, match="read-only source folder"):
         chirps.ingest([source], DOMAIN, source / "store.zarr")
+
+
+def test_the_scheduled_run_extends_a_store_without_its_earlier_files(source, tmp_path):
+    """Phase 8: the runner has only the months it downloaded; the store is the
+    record of the rest. A file that is present is still checked."""
+    store = tmp_path / "store.zarr"
+    chirps.ingest([source], DOMAIN, store)
+    runner = tmp_path / "runner" / "africa_monthly"
+    _write_tif(runner, "1993-04", _raster(4))
+    with pytest.raises(ValueError, match="no longer in the source folders"):
+        chirps.ingest([runner.parent], DOMAIN, store)
+    assert chirps.ingest([runner.parent], DOMAIN, store, absent_ok=True) == 1
+    ds = xr.open_zarr(store, consolidated=False)
+    assert [str(t)[:7] for t in ds["time"].values][-1] == "1993-04"
+    assert len(json.loads(ds.attrs["source_files"])) == 4
+    # nothing new: nothing written, and a changed file that is present is refused
+    assert chirps.ingest([runner.parent], DOMAIN, store, absent_ok=True) == 0
+    _write_tif(runner, "1993-04", _raster(7))
+    with pytest.raises(ValueError, match="changed since it was ingested"):
+        chirps.ingest([runner.parent], DOMAIN, store, absent_ok=True)

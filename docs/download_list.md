@@ -75,6 +75,35 @@ The total is about 1.4 GB. "Checked" means the size was read from the server's r
 - **Area:** 30 S to 45 N, 0 to 80 W across the date line: every SST predictor box and the CCA field.
 - **Requests:** 5, one per start month with the hindcast and real-time years together (merged on 2026-12-31; first planned as 10). One request for all start months would be a file of about 3 GB, more than this machine can read safely. **Size estimate, not checked:** about 1.5 GB.
 
+## 8. The monthly downloads of the scheduled run (decision of 2027-01-02, phase 8)
+
+Approved "written up first": nothing in this section is downloaded until this section has been read. The scheduled run (`python -m seasonal.pipeline.scheduled`, run by `.github/workflows/monthly_forecast.yml` on the 11th of each month) makes these requests for each issue, and nothing else. It starts from an empty runner, so a file is fetched again only when the run itself needs it; a year a store already holds is never requested again.
+
+**C3S real-time rainfall**
+- **Source, variable, product, format, area and members:** as section 6.
+- **Requests:** one per configured system that has the issue's start month, for the season year only and that start month only. With `config/models.yaml` as it stands, that is 10 requests per issue: ECMWF 51, Météo-France 9, UK Met Office 604/605/610 by start month, DWD 22, CMCC 4, NCEP 2, JMA 3 or 4, ECCC 4, ECCC 5 and BoM 2.
+- **Leads:** the season months still to come, with no merged extra leads: 2 to 5 from January, 1 to 4 from February, 1 to 3 from March, 1 to 2 from April, 1 from May.
+- **Catalogue check:** the run first fetches the public catalogue (a GET, no request to the queue) and keeps it with the run log. A system whose catalogue entry does not yet offer the season year and start month is not requested, and the log says so. A newer system version at a centre is reported and not used: changing a version needs its hindcast, so it is a decision.
+- **Size:** estimated from the 2026 files' bytes per field and the 2026 member counts; not checked.
+
+| Start | Requests | Estimate |
+| --- | --- | --- |
+| January | 10 | 2.3 MB |
+| February | 10 | 2.0 MB |
+| March | 10 | 1.6 MB |
+| April | 10 | 1.1 MB |
+| May | 10 | 0.6 MB |
+
+**CHIRPS v3.0 final monthly**
+- **Source:** the Africa monthly GeoTIFFs of section 1, `chirps-v3.0.YYYY.MM.tif`, about 5 MB each.
+- **Months:** from the month after the last month in the store to the month before the issue. They are fetched in order, and the run stops at the first month not yet published (HTTP 404), so the store never has a gap. The first run, for January 2027, tries December 2026.
+
+**CHIRPS v3.0 preliminary monthly**
+- **Source:** the global preliminary GeoTIFFs already used in phase 6, about 22 MB each.
+- **Months:** only the season's months already past at the issue that have no final file yet: at most February from the March issue, February and March from the April issue, and February to April from the May issue. The preliminary store is rebuilt from the files of that run.
+
+**Per issue, at most:** 10 C3S requests of about 2 MB in all, a few final CHIRPS files of about 5 MB each and at most three preliminary files of about 22 MB each.
+
 ## Not in this list
 
 - C3S SST from systems other than ECMWF.

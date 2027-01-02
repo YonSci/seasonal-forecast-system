@@ -54,9 +54,11 @@ SOURCE_RESOLUTION = 0.05
 TIME_CHUNK = 120
 
 
-def source_folders(data_dir: Path | None = None) -> list[Path]:
-    """The read-only SEASONAL_CHIRPS_DIR folders, plus this project's own downloads."""
-    folders = config.data_folders(config.CHIRPS_DIR_VAR)
+def source_folders(data_dir: Path | None = None, read_only: bool = True) -> list[Path]:
+    """The read-only SEASONAL_CHIRPS_DIR folders, plus this project's own downloads.
+    The scheduled run, which has no such folder, takes its own downloads only
+    (read_only=False)."""
+    folders = config.data_folders(config.CHIRPS_DIR_VAR) if read_only else []
     downloaded = (
         (data_dir or config.data_dir()) / "raw" / "chirps_v3" / "africa_monthly"
     )
@@ -274,8 +276,14 @@ def ingest(
     store: Path,
     rebuild: bool = False,
     time_chunk: int = TIME_CHUNK,
+    absent_ok: bool = False,
 ) -> int:
-    """Write or extend the store; returns the number of months written."""
+    """Write or extend the store; returns the number of months written.
+
+    absent_ok: a file the store was built from may be absent from the source
+    folders (the scheduled run has only the months it downloaded itself); the
+    store is then the record of it. A file that is present is still checked
+    against its record (decision of 2027-01-02)."""
     for folder in source_dirs:
         if store.resolve().is_relative_to(folder.resolve()):
             raise ValueError(
@@ -283,6 +291,8 @@ def ingest(
             )
     before = snapshot(source_dirs)
     sources = find_sources(source_dirs)
+    if not sources and absent_ok and store.exists():
+        return 0
     if not sources:
         raise FileNotFoundError(f"No chirps-v3.0.YYYY.MM.tif files under {source_dirs}")
     if rebuild and store.exists():
@@ -297,6 +307,8 @@ def ingest(
         by_name = {p.name: p for _, p in sources}
         for rec in recorded:
             path = by_name.get(rec["name"])
+            if path is None and absent_ok:
+                continue
             if path is None:
                 raise ValueError(
                     f"{rec['name']} was ingested but is no longer in the source folders."

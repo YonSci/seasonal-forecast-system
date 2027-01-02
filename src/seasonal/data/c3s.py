@@ -323,6 +323,84 @@ def ingest_one(
     return store
 
 
+def add_year(
+    existing: xr.Dataset, part: xr.DataArray, name: str, receipt: dict
+) -> xr.Dataset:
+    """The store with the years of one new rainfall file added (part: year,
+    member, lead, lat, lon in mm on the analysis grid). The hindcast files the
+    store was built from are not needed: the store is the record of them, and
+    its list of source files is kept and extended (decision of 2027-01-02)."""
+    sources = json.loads(existing.attrs["source_files"])
+    if name in sources:
+        raise ValueError(f"{name} is already in the store")
+    new_years = set(part["year"].values.astype(int).tolist())
+    overlap = sorted(new_years & set(existing["year"].values.astype(int).tolist()))
+    if overlap:
+        raise ValueError(f"{name}: the store already holds the years {overlap}")
+    if list(part["lead"].values) != list(existing["lead"].values):
+        raise ValueError(
+            f"{name}: leads {list(part['lead'].values)} differ from the store's"
+        )
+    start_month = int(existing.attrs["start_month"])
+    members = np.isfinite(part.isel(lead=0)).any(("lat", "lon")).sum("member").values
+    found = {int(y): int(n) for y, n in zip(part["year"].values, members, strict=True)}
+    check_members(found, [receipt], start_month)
+    old = existing["rainfall"].drop_vars("valid_month")
+    da = combine([old, part.astype("float32")]).astype("float32")
+    da = da.assign_coords(
+        valid_month=("lead", valid_months(start_month, da["lead"].values))
+    )
+    ds = da.to_dataset(name="rainfall")
+    ds["rainfall"].attrs = dict(existing["rainfall"].attrs)
+    by_year = json.loads(existing.attrs["members_by_year"])
+    by_year.update({str(y): n for y, n in found.items()})
+    ds.attrs = {
+        **existing.attrs,
+        "members_by_year": json.dumps(dict(sorted(by_year.items()))),
+        "source_files": json.dumps({**sources, name: receipt}, sort_keys=True),
+    }
+    return ds
+
+
+def append_realtime(
+    sys_: config.C3sSystem,
+    start_month: int,
+    domain: config.Domain,
+    path: Path,
+    data_dir: Path | None = None,
+) -> Path:
+    """Add one downloaded real-time rainfall file to its existing store, checked
+    against its receipt; the store is rewritten whole (it is small)."""
+    store = store_path(sys_.key, "rainfall", start_month, domain, data_dir)
+    existing = open_c3s(sys_.key, "rainfall", start_month, domain, data_dir).load()
+    if existing.attrs["system"] != sys_.systems[start_month]:
+        raise ValueError(
+            f"{store.name} is system {existing.attrs['system']}, the configuration "
+            f"names {sys_.systems[start_month]}: a new system needs its own hindcast"
+        )
+    receipt = json.loads((path.parent / "receipts.json").read_text())[path.name]
+    if path.stat().st_size != receipt["bytes"] or sha256(path) != receipt["sha256"]:
+        raise ValueError(f"{path.name} does not match its receipt")
+    opened = _open(path)
+    try:
+        part = standardise(
+            opened, "rainfall", start_month, list(existing["lead"].values)
+        )
+        part = _drop_empty_members(part)
+        part = to_analysis_grid(to_rainfall_mm(part.load(), start_month), domain)
+    finally:
+        opened.close()
+    ds = add_year(existing, part, path.name, receipt)
+    tmp = store.with_name(store.name + ".new")
+    if tmp.exists():
+        shutil.rmtree(tmp)
+    chunks = {"year": 1, "member": -1, "lead": -1, "lat": -1, "lon": -1}
+    ds.chunk(chunks).to_zarr(tmp, mode="w", consolidated=False)
+    shutil.rmtree(store)
+    tmp.rename(store)
+    return store
+
+
 def ingest(
     domain: config.Domain,
     season: config.Season,

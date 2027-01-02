@@ -40,7 +40,8 @@ forecasts the months remaining and the observed part is added; when all are,
 the target is published as observed rainfall, with no chances or skill layers
 (decisions of 2026-12-30). ``kind`` in the metadata says which.
 
-Only demonstrations are written in this phase. A forecast already published
+A forecast is a demonstration unless issued forecasts are enabled in
+``config/models.yaml`` (decision of 2027-01-02). A forecast already published
 with another status is never overwritten (CLAUDE.md, rule 11).
 """
 
@@ -83,7 +84,9 @@ from seasonal.validation import run_skill
 EOF_MODEL = "eof_baseline"
 MULTI_MODEL = multi_issue.MODEL
 SCHEMA = 1
-STATUSES = ("demonstration",)  # issued forecasts and their archive come with phase 8
+# "issued" only once models.yaml published.issued_enabled is true (decision of
+# 2027-01-02); an issued forecast is archived and never overwritten (rule 11).
+STATUSES = ("demonstration", "issued")
 STATUS_CODES = {
     "outside_season": 1,
     "no_reliable_forecast": 2,
@@ -649,6 +652,10 @@ def publish(
     """Publish one target of one issue; returns its metadata."""
     if status not in STATUSES:
         raise ValueError(f"status must be one of {STATUSES}")
+    if status == "issued" and not config.issued_enabled():
+        raise ValueError(
+            "issued forecasts are not enabled: models.yaml published.issued_enabled is false"
+        )
     started = time.monotonic()
     domain, season = config.domain(domain_key), config.seasons()[season_key]
     targets = target_months(season)

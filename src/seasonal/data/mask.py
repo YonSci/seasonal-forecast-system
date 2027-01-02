@@ -54,6 +54,15 @@ def boundary_file(domain: config.Domain, data_dir: Path | None = None) -> Path:
     return geoboundaries_file(domain.country_mask.iso3, "ADM0", data_dir)
 
 
+def boundary_paths(domain: config.Domain, data_dir: Path | None = None) -> list[Path]:
+    """Where the national boundary file and its receipts are, unchecked: what a
+    forecast run reads (the outline). The regime units are read only to build
+    the regime store, which the state holds instead."""
+    folder = raw_dir(data_dir) / "boundaries"
+    name = f"geoBoundaries-{domain.country_mask.iso3}-ADM0.geojson"
+    return [folder / name, folder / "receipts.json"]
+
+
 def geoboundaries_file(iso3: str, adm: str, data_dir: Path | None = None) -> Path:
     """A downloaded geoBoundaries GeoJSON, checked against its receipt."""
     folder = raw_dir(data_dir) / "boundaries"

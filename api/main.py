@@ -17,18 +17,27 @@ Routes:
 
 Environment:
 
-- ``SEASONAL_DATA_DIR``: this project's data folder, holding ``outputs/published``.
-  Required: the API does not guess a path.
+- ``SEASONAL_API_SOURCE``: where the published forecasts are read from,
+  ``local`` (the default) or ``r2`` (on Render, phase 8).
+- ``SEASONAL_DATA_DIR``: with ``local``, this project's data folder, holding
+  ``outputs/published``. Required: the API does not guess a path.
+- ``R2_ACCOUNT_ID``, ``R2_ACCESS_KEY_ID``, ``R2_SECRET_ACCESS_KEY``, ``R2_BUCKET``:
+  with ``r2``, the bucket whose ``published/`` tree the pipeline writes. A
+  read-only key is enough. The catalogue is read again after a minute; a
+  forecast's files are kept until the catalogue changes.
 - ``SEASONAL_API_CORS_ORIGINS``: comma-separated origins allowed to call the API,
   such as the frontend's address. None when empty.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
-from pathlib import Path
+import tempfile
+import time
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 import duckdb
@@ -38,6 +47,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 
 DATA_DIR_VAR = "SEASONAL_DATA_DIR"
+SOURCE_VAR = "SEASONAL_API_SOURCE"
+R2_VARS = ("R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET")
+CATALOG_SECONDS = 60
 CORS_VAR = "SEASONAL_API_CORS_ORIGINS"
 CACHE = "public, max-age=300"
 
@@ -68,15 +80,92 @@ def published_root() -> Path:
     return Path(value) / "outputs" / "published"
 
 
-def _read_json(path: Path) -> dict[str, Any]:
-    return json.loads(path.read_text(encoding="utf-8"))
+def source() -> str:
+    value = os.environ.get(SOURCE_VAR, "local").strip() or "local"
+    if value not in ("local", "r2"):
+        raise NotConfigured(f"{SOURCE_VAR} must be local or r2, not {value!r}")
+    return value
+
+
+def _safe(rel: str) -> str:
+    """A path inside the published tree: relative, with no '..' part."""
+    parts = PurePosixPath(rel).parts
+    if not parts or PurePosixPath(rel).is_absolute() or ".." in parts:
+        raise HTTPException(status_code=404, detail="forecast_not_found")
+    return "/".join(parts)
+
+
+_r2: dict[str, Any] = {}  # the filesystem, the catalogue and its time, the cache folder
+
+
+def _r2_filesystem():
+    """s3fs on R2, made once; imported only when the API reads from R2."""
+    if "fs" not in _r2:
+        missing = [v for v in R2_VARS if not os.environ.get(v, "").strip()]
+        if missing:
+            raise NotConfigured(f"{', '.join(missing)} not set: needed to read from R2")
+        import s3fs
+
+        _r2["fs"] = s3fs.S3FileSystem(
+            key=os.environ["R2_ACCESS_KEY_ID"].strip(),
+            secret=os.environ["R2_SECRET_ACCESS_KEY"].strip(),
+            endpoint_url=f"https://{os.environ['R2_ACCOUNT_ID'].strip()}.r2.cloudflarestorage.com",
+            client_kwargs={"region_name": "auto"},
+        )
+    return _r2["fs"]
+
+
+def _r2_path(rel: str) -> str:
+    return f"{os.environ['R2_BUCKET'].strip()}/published/{rel}"
+
+
+def _empty_catalog() -> dict[str, Any]:
+    return {"schema": None, "updated_utc": None, "domains": {}, "forecasts": []}
 
 
 def catalog() -> dict[str, Any]:
-    path = published_root() / "catalog.json"
+    if source() == "local":
+        path = published_root() / "catalog.json"
+        return _read_json(path) if path.is_file() else _empty_catalog()
+    fs = _r2_filesystem()
+    now = time.monotonic()
+    if "catalog" not in _r2 or now - _r2["catalog_at"] > CATALOG_SECONDS:
+        path = _r2_path("catalog.json")
+        _r2["catalog"] = (
+            json.loads(fs.cat_file(path)) if fs.exists(path) else _empty_catalog()
+        )
+        _r2["catalog_at"] = now
+    return _r2["catalog"]
+
+
+def local_file(rel: str) -> Path:
+    """A published file as a local path: the file itself, or a copy from R2 kept
+    until the catalogue changes (a republished demonstration then is read again)."""
+    rel = _safe(rel)
+    if source() == "local":
+        root = published_root().resolve()
+        path = (root / rel).resolve()
+        if root not in path.parents or not path.is_file():
+            raise HTTPException(status_code=404, detail="forecast_not_found")
+        return path
+    version = hashlib.sha256(str(catalog().get("updated_utc")).encode()).hexdigest()[
+        :16
+    ]
+    cache = Path(_r2.setdefault("dir", tempfile.mkdtemp(prefix="seasonal_api_")))
+    path = cache / version / rel
     if not path.is_file():
-        return {"schema": None, "updated_utc": None, "domains": {}, "forecasts": []}
-    return _read_json(path)
+        fs = _r2_filesystem()
+        if not fs.exists(_r2_path(rel)):
+            raise HTTPException(status_code=404, detail="forecast_not_found")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        part = path.with_name(path.name + ".part")
+        fs.get_file(_r2_path(rel), str(part))
+        part.replace(path)
+    return path
+
+
+def _read_json(path: Path) -> dict[str, Any]:
+    return json.loads(path.read_text(encoding="utf-8"))
 
 
 def forecast_entry(domain: str, season: str, issue: str, target: str) -> dict[str, Any]:
@@ -92,12 +181,8 @@ def forecast_entry(domain: str, season: str, issue: str, target: str) -> dict[st
     raise HTTPException(status_code=404, detail="forecast_not_found")
 
 
-def forecast_folder(entry: dict[str, Any]) -> Path:
-    root = published_root().resolve()
-    folder = (root / entry["path"]).resolve()
-    if root not in folder.parents:
-        raise HTTPException(status_code=404, detail="forecast_not_found")
-    return folder
+def forecast_file(entry: dict[str, Any], name: str) -> Path:
+    return local_file(f"{_safe(entry['path'])}/{_safe(name)}")
 
 
 def cell_centre(grid: dict[str, Any], lat: float, lon: float) -> tuple[float, float]:
@@ -151,7 +236,11 @@ def not_configured(_request: Request, exc: NotConfigured) -> ORJSONResponse:
 
 @app.get("/health")
 def health() -> dict[str, str]:
-    published_root()  # fails, naming the variable, when it is missing
+    # fails, naming the variable, when one is missing
+    if source() == "local":
+        published_root()
+    else:
+        _r2_filesystem()
     return {"status": "ok"}
 
 
@@ -162,9 +251,10 @@ def get_catalog() -> ORJSONResponse:
 
 @app.get("/v1/forecasts/{domain}/{season}/{issue}/{target}")
 def get_forecast(domain: str, season: str, issue: str, target: str) -> ORJSONResponse:
-    folder = forecast_folder(forecast_entry(domain, season, issue, target))
+    entry = forecast_entry(domain, season, issue, target)
     return ORJSONResponse(
-        _read_json(folder / "metadata.json"), headers={"Cache-Control": CACHE}
+        _read_json(forecast_file(entry, "metadata.json")),
+        headers={"Cache-Control": CACHE},
     )
 
 
@@ -177,11 +267,14 @@ def get_point(
     lat: float = Query(ge=-90, le=90),
     lon: float = Query(ge=-180, le=180),
 ) -> ORJSONResponse:
-    folder = forecast_folder(forecast_entry(domain, season, issue, target))
-    meta = _read_json(folder / "metadata.json")
+    entry = forecast_entry(domain, season, issue, target)
+    meta = _read_json(forecast_file(entry, "metadata.json"))
     c_lat, c_lon = cell_centre(meta["grid"], lat, lon)
     row = point_row(
-        folder / meta["points"], c_lat, c_lon, meta["grid"]["resolution_deg"]
+        forecast_file(entry, meta["points"]),
+        c_lat,
+        c_lon,
+        meta["grid"]["resolution_deg"],
     )
     body: dict[str, Any] = {
         "domain": domain,

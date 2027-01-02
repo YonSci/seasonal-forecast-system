@@ -498,6 +498,16 @@ def published_model(config_dir: Path | None = None) -> str:
     return str(model)
 
 
+def issued_enabled(config_dir: Path | None = None) -> bool:
+    """models.yaml published.issued_enabled: whether a forecast may be published
+    with the status 'issued' (decision of 2027-01-02: not yet)."""
+    m = _read_yaml("models.yaml", config_dir).get("published") or {}
+    value = m.get("issued_enabled", False)
+    if not isinstance(value, bool):
+        raise ConfigError("models.yaml published.issued_enabled must be true or false.")
+    return value
+
+
 SKILL_SCORES = ("rpss", "rmsess", "acc")
 SKILL_PERIODS = ("all", "hindcast_period")
 

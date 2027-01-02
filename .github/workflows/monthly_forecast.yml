@@ -1,0 +1,86 @@
+name: monthly forecast
+
+# The scheduled run without the laptop (phase 8, decisions of 2027-01-02).
+# State and published forecasts live on R2; the runner starts empty, pulls what
+# the issue needs, downloads the month's new data, forecasts, and pushes back.
+# Which months have an issue comes from config/seasons.yaml, so the run is
+# scheduled every month: in a month that starts no season it does nothing.
+# C3S publishes ECMWF on the 6th and the other systems on the 10th at 12 UTC.
+
+on:
+  schedule:
+    - cron: "0 6 11 * *"
+  workflow_dispatch:
+    inputs:
+      year:
+        description: "Season year (empty: today's issue)"
+        required: false
+        default: ""
+      start_month:
+        description: "Start month, 1 to 12 (empty: today's issue)"
+        required: false
+        default: ""
+      plan:
+        description: "List the downloads only; publish nothing"
+        type: boolean
+        default: false
+
+# Never two runs at once: both would write the same stores on R2.
+concurrency:
+  group: monthly-forecast
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  forecast:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      SEASONAL_DATA_DIR: ${{ runner.temp }}/seasonal-data
+      R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      R2_BUCKET: ${{ secrets.R2_BUCKET }}
+      CDSAPI_URL: ${{ secrets.CDSAPI_URL }}
+      CDSAPI_KEY: ${{ secrets.CDSAPI_KEY }}
+      VERCEL_DEPLOY_HOOK_URL: ${{ secrets.VERCEL_DEPLOY_HOOK_URL }}
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
+
+      - name: Set up Python
+        run: uv python install 3.12
+
+      - name: Install dependencies
+        run: uv sync --locked
+
+      - name: Run
+        env:
+          YEAR: ${{ inputs.year }}
+          START_MONTH: ${{ inputs.start_month }}
+          PLAN: ${{ inputs.plan }}
+        run: |
+          args=(--status demonstration)
+          if [ -n "$YEAR" ] || [ -n "$START_MONTH" ]; then
+            args+=(--year "$YEAR" --start-month "$START_MONTH")
+          fi
+          if [ "$PLAN" = "true" ]; then
+            args+=(--plan)
+          fi
+          uv run python -m seasonal.pipeline.scheduled "${args[@]}"
+
+      - name: Keep the run log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: scheduled-run-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/seasonal-data/outputs/logs/
+            ${{ runner.temp }}/seasonal-data/raw/c3s/catalogue_*.json
+          if-no-files-found: ignore
+          retention-days: 90

@@ -3,3 +3,4 @@ fastapi
 uvicorn
 orjson
 duckdb
+s3fs

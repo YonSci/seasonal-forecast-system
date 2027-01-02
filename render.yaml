@@ -1,0 +1,31 @@
+# The API on Render (phase 8). It reads the published forecasts from R2 with a
+# read-only key and does no model computation (CLAUDE.md, rule 8). The values
+# marked sync: false are entered in the Render dashboard, never committed.
+services:
+  - type: web
+    name: seasonal-forecast-api
+    runtime: python
+    plan: free
+    rootDir: .
+    buildCommand: pip install -r api/requirements.txt
+    startCommand: uvicorn api.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    autoDeploy: true
+    buildFilter:
+      paths:
+        - api/**
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12"
+      - key: SEASONAL_API_SOURCE
+        value: r2
+      - key: R2_ACCOUNT_ID
+        sync: false
+      - key: R2_ACCESS_KEY_ID
+        sync: false
+      - key: R2_SECRET_ACCESS_KEY
+        sync: false
+      - key: R2_BUCKET
+        sync: false
+      - key: SEASONAL_API_CORS_ORIGINS
+        sync: false

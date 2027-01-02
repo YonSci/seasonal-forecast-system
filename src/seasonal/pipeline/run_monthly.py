@@ -22,8 +22,9 @@ open questions 4 and 5, answered 2026-12-30):
 - the multi-system mean: the regression hindcast of every C3S system with a
   system for the start month (seconds each), then the multi-system hindcast.
 
-Issued forecasts, their archive and the schedule come with phase 8; only
-demonstrations are written now.
+The scheduled run without the laptop is ``seasonal.pipeline.scheduled``, which
+calls run_issue. Forecasts are demonstrations until issued forecasts are
+enabled in ``config/models.yaml`` (decision of 2027-01-02).
 """
 
 from __future__ import annotations

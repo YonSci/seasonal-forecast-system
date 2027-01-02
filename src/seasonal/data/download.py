@@ -664,6 +664,99 @@ def download_c3s(
     return counts
 
 
+def c3s_realtime_jobs(
+    domain: config.Domain,
+    season: config.Season,
+    year: int,
+    start_month: int,
+    data_dir: Path | None = None,
+    settings: config.C3sSettings | None = None,
+) -> list[C3sJob]:
+    """The monthly real-time rainfall requests (decision of 2027-01-02): for each
+    configured system with a system for the start month, the season year and
+    that start month only, with the leads the season needs. The system is the
+    configured one: a new system at a centre needs its own hindcast first."""
+    settings = settings or config.c3s_settings()
+    if start_month not in season.start_months:
+        raise ValueError(
+            f"start month {start_month} is not one of {season.start_months}"
+        )
+    h0, h1 = season.hindcast_period
+    if h0 <= year <= h1:
+        raise ValueError(f"{year} is a hindcast year")
+    bounds = {k: getattr(domain, k) for k in ("south", "north", "west", "east")}
+    area = c3s_area(bounds, settings.rainfall_margin)
+    leads = c3s_leads(list(season.months), start_month)
+    folder = c3s_dir(data_dir)
+    jobs = []
+    for sys_ in settings.systems.values():
+        if start_month not in sys_.systems:
+            continue
+        system = sys_.systems[start_month]
+        name = c3s_file_name(sys_.key, system, "rainfall", [start_month], [year])
+        jobs.append(
+            C3sJob(
+                key=sys_.key,
+                centre=sys_.centre,
+                system=system,
+                variable="rainfall",
+                start_months=[start_month],
+                years=[year],
+                leads=leads,
+                area=area,
+                dest=folder / sys_.key / "rainfall" / name,
+            )
+        )
+    return jobs
+
+
+def download_c3s_realtime(
+    jobs: list[C3sJob], plan_only: bool = False
+) -> dict[str, list[str]]:
+    """Run the real-time requests one at a time; returns the keys downloaded (or
+    already present and matching their receipt) and those that failed. A
+    failed request does not stop the others: that system is left out of the
+    issue, as when it has no forecast for the year."""
+    dataset = config.c3s_settings().dataset
+    done: dict[str, list[str]] = {"ok": [], "failed": []}
+    for job in jobs:
+        if plan_only:
+            print(f"plan {job.dest.name}: {job.request()}")
+            continue
+        try:
+            result = _c3s_one(job, dataset, Receipts(job.dest.parent))
+            done["ok"].append(job.key)
+            print(f"{result} {job.dest.name} {_now()}", flush=True)
+        except Exception as e:  # noqa: BLE001 - one failed request must not stop the others
+            done["failed"].append(job.key)
+            print(f"FAILED {job.dest.name}: {type(e).__name__}: {e}", flush=True)
+    return done
+
+
+def chirps_try_final(
+    months: list[tuple[str, str]], data_dir: Path | None = None
+) -> list[str]:
+    """Download the final CHIRPS months that are published, in order, up to the
+    first one that is not; returns those got ('YYYY-MM'). A month not yet
+    published (HTTP 404) is not an error: its preliminary file is used
+    instead, and the final one at a later run. Later months are not tried,
+    so that the store never gets a gap."""
+    folder = raw_dir(data_dir) / "chirps_v3" / "africa_monthly"
+    receipts = Receipts(folder)
+    got = []
+    for y, m in months:
+        dest = folder / f"chirps-v3.0.{y}.{m}.tif"
+        try:
+            fetch(CHIRPS_URL.format(y=y, m=m), dest, receipts)
+            got.append(f"{y}-{m}")
+        except urllib.error.HTTPError as e:
+            if e.code != 404:
+                raise
+            print(f"not yet published: final CHIRPS {y}-{m}")
+            break
+    return got
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(

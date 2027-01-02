@@ -309,6 +309,9 @@ The split exists because the Render instance has little memory and short request
 4. The frontend pages are static and are rebuilt only when a new forecast is published.
 
 - The Climate Data Store key and the R2 credentials are kept as GitHub Actions secrets and Render environment variables, never in the repository.
+- **Seed of the stores** (decision of 2027-01-02): this project's own derived stores that the published forecast needs are uploaded once from the laptop to R2: the C3S rainfall stores, the CHIRPS store and its preliminary store, the country, dry-cell and regime masks and the national boundary file. Each monthly run downloads them from R2, adds the new month and writes them back. The read-only folders of other projects are never copied.
+- **Status of scheduled forecasts** (decision of 2027-01-02): the scheduled run publishes with the status "demonstration", and the site keeps its "Demonstration only" banner. The "issued" status, with its archive written once and never recomputed, is built but switched on only by a later decision.
+- **Monthly downloads** (decision of 2027-01-02): for the season year and the start month of the issue only, the C3S rainfall of each configured system and the CHIRPS months of the season year already past (final where published, otherwise preliminary). The list is written in `docs/download_list.md`, with the requests and sizes, and read before the first scheduled run.
 - U-Net training does not run in the pipeline. It is run offline and only its trained weights are used.
 
 ## Packages, file formats and caching
