@@ -167,6 +167,13 @@ All checks passed!
 frontend: npx tsc --noEmit (no errors); npx eslint src e2e (no problems)
 ```
 
+On CI, after the push of 6a8047a (run 53351594760 of the `tests` workflow, success):
+
+```
+Lint   All checks passed!
+Test   ============================= 272 passed in 57.29s =============================
+```
+
 Frontend (`frontend/`):
 
 ```
@@ -353,7 +360,7 @@ Checked section by section.
 - **Monthly forecast updates:** each hindcast run now also runs the threshold check (about 2 s per target). It runs the analogue check (25 to 150 s per target) when the index table exists. Neither changes a forecast. The scheduled run now holds the index table, so it runs both.
 - **Validation and the working rules:** the percentiles, the analogue folds' EOF fits and the standardisation are all fitted inside the cross-validation loop. Tests check that no held-out year reaches its fold.
 - **System architecture and deployment:** no deviation. The API only reads stored outputs; its route uses `math.erf`, with no pipeline import (`tests/test_api.py` bans those imports).
-- **Tests rule (CLAUDE.md, not the methodology):** the full suite takes 200 to 319 s here, not about a minute.
+- **Tests rule (CLAUDE.md, not the methodology):** the full suite takes 57 s on CI (run 53351594760), within "about a minute", and 159 to 319 s on this machine.
 
 ## 5. Open questions
 
@@ -363,7 +370,7 @@ Answers of 2027-01-02: you accepted my recommendation on each point. What was do
 2. **Download list section 9 is approved.** The scheduled run downloads each issue's missing predictor months (section 1, "After the answers"). The once-only ERSST for September to November 1980 was fetched after your second answer (below).
 3. **The preset chances are not recalibrated for now.** Recorded in the methodology, to be revisited when the scorecard holds a few issued seasons.
 4. **The analogues stay shown with their label.** Recorded in the methodology.
-5. **Test time: measure on CI first.** That needs a commit and a push, which I have not made. The local run is in section 2.
+5. **Test time: measure on CI first.** CI ran the 272 tests in 57.29 s (section 2), under the minute, so nothing is trimmed.
 6. **Screenshot runs use one worker:** `workers: 1` in `frontend/playwright.config.ts`. 16 tests passed in a row (section 2).
 7. **The scorecard run after the season** is built.
 
@@ -387,5 +394,5 @@ Still open:
   - the republished 2026 demonstrations are local too;
   - the pre-phase-9 tree is backed up at `C:\Users\ymersha\AppData\Local\Temp\claude\s\295500859136\scratchpad\published_before_phase9`.
 - **The issued record is empty:** "issued" is still switched off.
-- **The test suite is over its one-minute budget locally.** The CI time is not yet measured (section 5).
+- **The test suite is over its one-minute budget on this machine only** (159 to 319 s); on CI it takes 57 s (section 2).
 - **Nothing is committed.**
